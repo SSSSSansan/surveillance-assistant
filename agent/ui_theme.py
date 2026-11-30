@@ -20,6 +20,7 @@ PG = "PostgreSQL (DATABASE_URL)"
 NAV = [("archive", "Archive", "pages/1_Archive.py"),
        ("report", "Report", "pages/2_Report.py"),
        ("labeling", "Labeling", "pages/3_Labeling.py"),
+       ("methods", "Methods", "pages/4_Methods.py"),
        ("assistant", "Assistant", "app.py")]
 
 PALETTES = {

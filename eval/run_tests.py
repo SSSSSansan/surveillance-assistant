@@ -23,6 +23,7 @@ STEPS = [
     "eval.test_design",
     "eval.test_report",
     "eval.test_make_questions",
+    "eval.test_quality",
 ]
 
 failed = []
