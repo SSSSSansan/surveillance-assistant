@@ -18,8 +18,7 @@ vlm_status берётся из vlm_results для выбранного вари�
 Окно времени [t_from, t_to]: событие подходит, если его интервал пересекается с окном
 (t_end >= t_from и t_start <= t_to). Допуск по времени в функциях не зашит.
 
-Подключение: переменная окружения DATABASE_URL, например postgresql://user:pass@host:5432/db
-Проверено только на SQLite (см. eval/test_tools.py), на PostgreSQL не запускалось.
+Проверено на SQLite (см. eval/test_tools.py). На PostgreSQL 16 (05.12.2026)
 """
 import json
 import math

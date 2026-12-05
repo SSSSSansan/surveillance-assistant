@@ -77,3 +77,31 @@ def render_comparison(st, root=qh.ROOT, video_id=None, title=True):
     st.caption("Method name = model_mode_variant (R1 = one crop per request). hist and siglip are the CV baselines; "
                "they give no clothing type, so the type column is empty.")
     return rows
+
+
+def models_table(models):
+    """Rows for the «Trained models» table. metrics is shown as compact text: nothing is invented, a missing value stays empty."""
+    import json
+    rows = []
+    for m in models:
+        met = m.get("metrics") or {}
+        rows.append({"Model": m.get("model_id", ""), "Kind": m.get("kind", ""), "Heads": m.get("heads") or "",
+                     "Train clips": len(m.get("train_clips") or []), "Train crops": m.get("n_train") if m.get("n_train") is not None else "",
+                     "Trained at": m.get("trained_at") or "",
+                     "Metrics": json.dumps(met, ensure_ascii=False, sort_keys=True) if met else "",
+                     "Split note": m.get("split_note") or ""})
+    return rows
+
+
+def render_models(st, models):
+    """Page Methods (T60): which trained models exist, on which clips they were trained, and their metrics (table `models`)."""
+    _title(st, "Trained models")
+    if not models:
+        st.caption("No trained models are registered yet (table `models` is empty or the database is not connected). "
+                   "Register one with: py -m database.stage4_loader models add models.json")
+        return []
+    rows = models_table(models)
+    st.dataframe(rows, hide_index=True, width="stretch")
+    st.caption("Train clips are checked against the gold videos when a model is registered: a model trained on a "
+               "gold video is rejected as a leak. Metrics are as reported by the person who registered the model.")
+    return rows
