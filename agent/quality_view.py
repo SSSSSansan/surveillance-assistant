@@ -1,0 +1,79 @@
+"""Streamlit blocks for «Quality» (Report, item 7) and «Method comparison» (Report, item 8 and page Methods, T26).
+All numbers come from agent/quality_helpers.py (files of the repository); nothing is shown that was not computed.
+Tested on a stub of streamlit only (eval/test_quality.py): the look in a real browser is not checked."""
+from __future__ import annotations
+
+from agent import quality_helpers as qh
+from agent import report_helpers as rh
+
+
+def _title(st, text):
+    st.markdown(f'<div class="rtitle">{text}</div>', unsafe_allow_html=True)
+
+
+def gold_videos(root=qh.ROOT):
+    gold, _, _, _ = qh.load_gold(root)
+    return sorted({k[0] for k in gold})
+
+
+def render_quality(st, root=qh.ROOT, video_id=None):
+    """Item 7: figures of the method the chat uses now, quality by crop height, people count, labeler agreement."""
+    _title(st, "Quality")
+    st.markdown(rh.REPORT_CSS + qh.QUALITY_CSS, unsafe_allow_html=True)
+    rows, info = qh.clothing_rows(root, video_id)
+    counts, cinfo = qh.count_rows(root, video_id)
+    if not rows and not counts:
+        st.caption("No data: gold labels (eval/gold_real, eval/gold) or benchmark results (server_runs2) are not found "
+                   "for this video.")
+        return rows, info, counts
+    chat = qh.chat_method(root)
+    mine = next((r for r in rows if qh.is_chat(r, chat)), None)
+    if mine:
+        st.caption(f"Method used in the chat: {mine['method']} (inferred from vlm/snapshots_vlm.json and the default "
+                   "prompt variant, not stored in the database).")
+        tiles = [("Color accuracy", f"{mine['accuracy']:.1%}", f"±{mine['ci']:.1%} (95%), n={mine['n']}"),
+                 ("Macro-F1", f"{mine['macro_f1']:.3f}", "mean F1 over the colors present in gold"),
+                 ("Top-2", f"{mine['top2']:.1%}", "gold color equals color or color_2"),
+                 ("Unknown", f"{mine['unknown']:.1%}", "share of crops answered 'unknown'")]
+        if mine.get("type_accuracy") is not None:
+            tiles.append(("Type accuracy", f"{mine['type_accuracy']:.1%}", ""))
+        for col, (name, value, hint) in zip(st.columns(len(tiles)), tiles):
+            col.metric(name, value, help=hint or None)
+        bars = [(b, mine["h_" + b][0] * 100) for b, _, _ in qh.sm.BUCKETS if mine.get("h_" + b)]
+        if bars:
+            st.markdown(f'<div class="rpanel"><b>Color accuracy by crop height, %</b>{rh.bars_html(bars)}</div>',
+                        unsafe_allow_html=True)
+            st.caption("Number of crops per height group: " + ", ".join(
+                f"{b} px: {mine['h_' + b][1]}" for b, _, _ in qh.sm.BUCKETS if mine.get("h_" + b)))
+    else:
+        st.caption("The chat's current method is not among the benchmark runs, so only the full comparison below is shown.")
+    st.caption(f"Gold: {info['usable']} usable crops of {info['objects']} (labelers disagree on color for "
+               f"{info['conflicts']}; those are not scored; {info['excluded_fewshot']} few-shot crops are excluded). "
+               "Low agreement between people is the ceiling of accuracy for any model.")
+    agree = qh.agreement_rows(root)
+    if agree:
+        st.dataframe([{"Pair": x["pair"], "Field": x["field"], "Objects": x["n"], "Agree": f"{x['agree']:.1%}",
+                       "Cohen's kappa": f"{x['kappa']:.3f}"} for x in agree], hide_index=True, width="stretch")
+    if counts:
+        st.markdown("**People count: VLM modes against the human count**")
+        st.markdown(qh.table_html(counts, qh.COUNT_COLS), unsafe_allow_html=True)
+        st.caption(f"{cinfo['frames']} labeled frames. With fewer than three labelers the 'lower median' rule biases "
+                   "the human count down. The YOLO baseline is not in this table (frames_index.json is not in the repo).")
+    return rows, info, counts
+
+
+def render_comparison(st, root=qh.ROOT, video_id=None, title=True):
+    """Item 8 / page T26: method x metric, best value of each column highlighted, the chat's method marked."""
+    if title:
+        _title(st, "Method comparison")
+    st.markdown(rh.REPORT_CSS + qh.QUALITY_CSS, unsafe_allow_html=True)
+    rows, info = qh.clothing_rows(root, video_id)
+    if not rows:
+        st.caption("No data: no method results match the gold labels yet.")
+        return rows
+    chat = qh.chat_method(root)
+    st.markdown(qh.table_html(rows, qh.CLOTHING_COLS, chat, lambda r: qh.is_chat(r, chat)), unsafe_allow_html=True)
+    st.caption(qh.NO_WINNER_NOTE)
+    st.caption("Method name = model_mode_variant (R1 = one crop per request). hist and siglip are the CV baselines; "
+               "they give no clothing type, so the type column is empty.")
+    return rows

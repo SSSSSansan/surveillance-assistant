@@ -1,4 +1,4 @@
-"""Streamlit page «Report» (T29, items 1-6): header, key figures, people over time, clothing distributions,
+"""Streamlit page «Report» (T29, items 1-9): header, key figures, people over time, clothing distributions,
 snapshot table, export to Markdown/CSV.
 
 Run from the project root (the page appears in the top menu):
@@ -16,6 +16,8 @@ if str(ROOT) not in sys.path:
 import streamlit as st  # noqa: E402
 
 from agent import report_helpers as rh  # noqa: E402
+from agent import quality_helpers as qh  # noqa: E402
+from agent import quality_view as qv  # noqa: E402
 from agent import snapshot_tools, ui_theme  # noqa: E402
 from agent.archive_helpers import card_html, fmt_clock, thumb_data_uri  # noqa: E402
 from agent.ui_helpers import safe_clip_path  # noqa: E402
@@ -116,14 +118,18 @@ else:
     else:
         st.caption("Clip files are not found under CLIPS_ROOT, so there is nothing to play.")
 
+# 7. Quality, 8. Method comparison (gold labels and benchmark files of the repository)
+q_rows, q_info, q_counts = qv.render_quality(st, ROOT, video_id)
+qv.render_comparison(st, ROOT, video_id)
+quality_md = qh.quality_markdown(q_rows, q_info, qh.agreement_rows(ROOT), q_counts, qh.chat_method(ROOT))
+
 # 9. Export
 st.markdown('<div class="rtitle">Export</div>', unsafe_allow_html=True)
 e1, e2 = st.columns(2)
-e1.download_button("Download report (Markdown)", rh.report_markdown(report, events), file_name=f"report_{video_id}.md",
-                   mime="text/markdown")
+e1.download_button("Download report (Markdown)", rh.report_markdown(report, events) + "\n" + quality_md,
+                   file_name=f"report_{video_id}.md", mime="text/markdown")
 e2.download_button("Download snapshot table (CSV)", rh.snapshots_csv(report), file_name=f"snapshots_{video_id}.csv",
                    mime="text/csv")
 
 with st.expander("Not in the report yet"):
-    st.markdown("- **Quality** (item 7) and **Method comparison** (item 8): need gold labels (T21) and benchmark results (T23).\n"
-                "- **Run header**: model, mode and prompt appear when the `runs` table is added (T15).")
+    st.markdown("- **Run header**: model, mode and prompt appear when the `runs` table is added (T15).")

@@ -1,0 +1,66 @@
+﻿id,video_id,category,language,question,kind,want,negative,note
+g001,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в красном свитере?,yes,,,red sweater
+g002,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в синем свитере?,yes,,,blue sweater
+g003,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в красной куртке?,yes,,,red jacket
+g004,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в бежевой рубашке?,yes,,,beige shirt
+g005,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в чёрном свитере?,yes,,,black sweater
+g006,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в серой куртке?,yes,,,gray jacket
+g007,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в серой толстовке?,yes,,,gray hoodie
+g008,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в чёрной куртке?,yes,,,black jacket
+g009,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в чёрном пальто?,yes,,,black coat
+g010,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в разноцветной рубашке?,yes,,,multicolor shirt
+g011,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в синей куртке?,yes,,,blue jacket
+g012,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в серой рубашке?,yes,,,gray shirt
+g013,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в серой футболке?,yes,,,gray t-shirt
+g014,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в бежевой футболке?,yes,,,beige t-shirt
+g015,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в чёрной футболке?,no,,1,black t-shirt (трудный)
+g016,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в красной рубашке?,no,,1,red shirt (трудный)
+g017,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в красной футболке?,no,,1,red t-shirt (трудный)
+g018,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в бежевом пальто?,no,,1,beige coat (трудный)
+g019,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в разноцветном пальто?,no,,1,multicolor coat (трудный)
+g020,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в бежевой куртке?,no,,1,beige jacket (трудный)
+g021,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в разноцветной футболке?,no,,1,multicolor t-shirt (трудный)
+g022,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в бежевой толстовке?,no,,1,beige hoodie (трудный)
+g023,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в красной толстовке?,no,,1,red hoodie (трудный)
+g024,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в сером пальто?,no,,1,gray coat (трудный)
+g025,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в бежевом свитере?,no,,1,beige sweater (трудный)
+g026,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в разноцветной толстовке?,no,,1,multicolor hoodie (трудный)
+g027,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в разноцветном свитере?,no,,1,multicolor sweater (трудный)
+g028,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в красном пальто?,no,,1,red coat (трудный)
+g029,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в фиолетовой куртке?,no,,1,purple jacket
+g030,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,ru,Был ли кто-то в зелёном пальто?,no,,1,green coat
+g031,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color,ru,Был ли кто-то в разноцветной одежде?,yes,,,multicolor
+g032,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color,ru,Был ли кто-то в чёрной одежде?,yes,,,black
+g033,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color,ru,Был ли кто-то в серой одежде?,yes,,,gray
+g034,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color,ru,Был ли кто-то в красной одежде?,yes,,,red
+g035,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color,ru,Был ли кто-то в синей одежде?,yes,,,blue
+g036,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color,ru,Был ли кто-то в бежевой одежде?,yes,,,beige
+g037,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color,ru,Был ли кто-то в оранжевой одежде?,no,,1,orange
+g038,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color,ru,Был ли кто-то в жёлтой одежде?,no,,1,yellow
+g039,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 0 секунде?,has,12,,sn_0000
+g040,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 30 секунде?,has,12,,sn_0001
+g041,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 60 секунде?,has,16,,sn_0002
+g042,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 90 секунде?,has,15,,sn_0003
+g043,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 120 секунде?,has,15,,sn_0004
+g044,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 150 секунде?,has,14,,sn_0005
+g045,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 180 секунде?,has,13,,sn_0006
+g046,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 210 секунде?,has,16,,sn_0007
+g047,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 240 секунде?,has,15,,sn_0008
+g048,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 270 секунде?,has,18,,sn_0009
+g049,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,ru,Сколько людей было на 300 секунде?,has,17,,sn_0010
+g050,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,en,How many people were there at 180 seconds?,has,13,,sn_0006
+g051,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,en,How many people were there at 0 seconds?,has,12,,sn_0000
+g052,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,en,How many people were there at 210 seconds?,has,16,,sn_0007
+g053,2018-03-15.15-00-00.15-05-00.school.G421.r13,count_at,en,How many people were there at 150 seconds?,has,14,,sn_0005
+g054,2018-03-15.15-00-00.15-05-00.school.G421.r13,max_time,ru,Когда было больше всего людей?,has,18;270,,sn_0009
+g055,2018-03-15.15-00-00.15-05-00.school.G421.r13,when_color,ru,Когда был кто-то в разноцветной одежде?,has,270 с;300 с,,multicolor
+g056,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in a multicolor shirt?,yes,,,multicolor shirt
+g057,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in a blue jacket?,yes,,,blue jacket
+g058,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in a red sweater?,yes,,,red sweater
+g059,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in a beige t-shirt?,yes,,,beige t-shirt
+g060,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in a black jacket?,yes,,,black jacket
+g061,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in a brown sweater?,no,,1,brown sweater
+g062,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in a yellow jacket?,no,,1,yellow jacket
+g063,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in a yellow coat?,no,,1,yellow coat
+g064,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in a beige dress?,no,,1,beige dress
+g065,2018-03-15.15-00-00.15-05-00.school.G421.r13,exists_color_type,en,Was there anyone in an orange vest?,no,,1,orange vest

@@ -78,6 +78,8 @@ def main(argv=None):
     p.add_argument("--repeat", type=int, default=1, help="сколько раз повторить весь набор (проверка стабильности)")
     p.add_argument("--only", default=None, help="прогнать только вопросы, в тексте которых есть эта подстрока")
     p.add_argument("--max-steps", type=int, default=5)
+    p.add_argument("--questions", default=None,
+                   help="CSV из eval.make_questions (вопросы из эталона) вместо встроенных 13 вопросов")
     p.add_argument("--out", default=str(EVAL_DIR / "results"))
     a = p.parse_args(argv)
 
@@ -88,7 +90,11 @@ def main(argv=None):
 
     rows = []
     for i in range(a.repeat):
-        qs = [x for x in EXPECTED if not a.only or a.only.lower() in x[0].lower()]
+        base = EXPECTED
+        if a.questions:
+            from eval.make_questions import load_questions
+            base = load_questions(a.questions)
+        qs = [x for x in base if not a.only or a.only.lower() in x[0].lower()]
         for r in run(client, None, qs, a.max_steps):
             r["run"] = i + 1
             rows.append(r)
