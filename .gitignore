@@ -1,4 +1,4 @@
-data/
+data/*
 *.mp4
 *.avi
 *.mkv
@@ -36,3 +36,15 @@ arai_results/
 server_runs/
 # логи vLLM и раннера: большие, с путями сервера; цифры из них перенесены в docs/stage3_vlm_results.md
 server_runs2/*.log
+
+# --- этап 4: второй домен (КБТУ) и обучение, только локально ---
+# data/ закрыт целиком, кроме текстового gold-лога событий (без имён)
+!data/kbtu/
+data/kbtu/*
+!data/kbtu/gold_events.json
+kbtu_*/
+kbtu_crops_index.json
+meva_train*/
+*_crops_index*.json
+*.pth
+*.bin
