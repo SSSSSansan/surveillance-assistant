@@ -1,6 +1,5 @@
 """Этап 3 (T15): таблицы эталона и журнала прогонов, загрузка файлов, запись разметки, экспорт в CSV.
 Проверен на SQLite и на PostgreSQL 16 (05.12.2026, через psycopg2): применение схемы, import-people для трёх разметчиков, init_db --smoke.
-Не проверялись на PostgreSQL: страница разметки на настоящем Streamlit, runs/crops/frames/import-frames/export.
 Этап 4: у кропов, кадров и прогонов есть поле dataset (meva / kbtu), у разметки людей - gender (male / female / unknown).
 
 Что грузим (команды из корня проекта, нужны DATABASE_URL и psycopg2):

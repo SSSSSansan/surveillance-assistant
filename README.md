@@ -115,8 +115,11 @@ py -m database.init_db --smoke    # two domains x two methods per person, then r
 py -m database.gold_loader import-people eval/gold_real/gold_people_<name>.csv
 ```
 
-Not verified on PostgreSQL yet: loading events and snapshots (`loader.py`, `snapshots_loader.py`), the agent tools
-(`agent/tools.py`) and the Streamlit pages against a real PostgreSQL database.
+Also verified on PostgreSQL 16 (05.12.2026): loading events, VLM results and snapshots from `database/seed_*.json`
+(`loader.py`, `snapshots_loader.py`), the agent tools `count_events` and `list_zones_cameras`, and the Streamlit
+app in PostgreSQL mode (pages open without errors).
+
+Not verified on PostgreSQL yet: the other agent tools and running the agent end to end with an LLM.
 
 ### Tests
 
