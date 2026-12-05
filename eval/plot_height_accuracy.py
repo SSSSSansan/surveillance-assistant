@@ -63,14 +63,14 @@ def plot(data, out, min_n=5, title=None):
                 label=label)
     hidden = sorted({bn for row in data.values() for bn, acc, n in row if acc is not None and n < min_n})
     if hidden:
-        ax.text(0.01, 0.02, f"не показано (меньше {min_n} кропов): " + ", ".join(f"{b} px" for b in hidden),
+        ax.text(0.01, 0.02, f"hidden (fewer than {min_n} crops): " + ", ".join(f"{b} px" for b in hidden),
                 transform=ax.transAxes, fontsize=8, color="0.35")
     ax.set_xticks(range(len(names)), [f"{n} px" for n in names])
-    ax.set_xlabel("высота кропа box_h")
-    ax.set_ylabel("accuracy цвета")
+    ax.set_xlabel("crop height box_h")
+    ax.set_ylabel("color accuracy")
     ax.set_ylim(0, 1)
     ax.grid(True, alpha=0.3)
-    ax.set_title(title or "Accuracy цвета по высоте кропа")
+    ax.set_title(title or "Color accuracy by crop height")
     ax.legend(fontsize=7, loc="center left", bbox_to_anchor=(1.01, 0.5), frameon=False)
     fig.tight_layout()
     Path(out).parent.mkdir(parents=True, exist_ok=True)

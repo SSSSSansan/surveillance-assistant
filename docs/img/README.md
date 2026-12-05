@@ -1,0 +1,1 @@
+Кадры видео на изображениях в `docs/img/` (в том числе на скриншотах интерфейса в `stage2/`) получены из датасета MEVA (Multiview Extended Video with Activities), источник: https://mevadata.org, лицензия CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/, текст: https://mevadata.org/resources/MEVA-data-license.txt).

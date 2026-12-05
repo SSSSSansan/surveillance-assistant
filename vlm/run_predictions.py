@@ -48,7 +48,7 @@ or n_kept of frames_index.json when --crops-index is not given). Always false fo
 their values (or null) go to params in runs.jsonl.
 --repeat 2 (crops) writes the second pass to <out stem>_repeat2.jsonl (for the repeatability metric).
 Every run appends one line to runs.jsonl next to --out (run_id, video_id, method, model, mode, prompt_variant,
-weights, started_at, duration_sec, params). NOT VERIFIED on the real server.
+weights, started_at, duration_sec, params). Проверено на сервере 25.11.2026 (server_runs2/runs.jsonl).
 """
 import argparse
 import datetime

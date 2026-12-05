@@ -10,9 +10,9 @@ Parsing and vocabulary normalisation are IMPORTED from describe_snapshot (no cop
 temperature is always 0. Only the standard library is needed here (+ Pillow/OpenCV through imgutil
 for the frame size in R4, optional).
 
-NOT VERIFIED without the GPU server: `disable_thinking` (chat_template_kwargs.enable_thinking=false)
-is accepted by the vLLM build in use; images as base64 data URLs for every model; few-shot (several
-images in one request) needs a --limit-mm-per-prompt larger than 1 on the server.
+Проверено на сервере 25.11.2026 (vLLM 0.34.0): `disable_thinking` (chat_template_kwargs.enable_thinking=false)
+is accepted (Qwen3.5-4B answers contain no <think>); images as base64 data URLs work for all four models;
+few-shot (several images in one request) works with --limit-mm-per-prompt '{"image": 4}' on the server (26.11.2026).
 
 Every result carries raw_response (model text before <think> stripping), prompt_tokens, completion_tokens and
 finish_reason. finish_reason == "length" (cut at max_tokens) -> status "truncated", value None: a cut JSON is
@@ -189,7 +189,7 @@ class VlmApiDescriber(Describer):
                    "max_tokens": self.max_tokens if self.max_tokens is not None else max_tokens, "messages": messages}
         payload.update(self.extra)
         if self.disable_thinking:
-            payload["chat_template_kwargs"] = {"enable_thinking": False}  # NOT VERIFIED on the server
+            payload["chat_template_kwargs"] = {"enable_thinking": False}  # проверено на сервере 25.11.2026
         req = urllib.request.Request(self.api_url, data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
