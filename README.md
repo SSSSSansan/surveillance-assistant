@@ -103,8 +103,20 @@ python -m database.snapshots_loader --init-schema && python -m database.snapshot
 CV and VLM steps instead (same format; it is not stored in the repository).
 
 The full loading steps for events, VLM descriptions, embeddings and gold tables are in
-`docs/database_and_agent_tools.md`, `docs/stage2_snapshots.md` and `database/gold_loader.py`. PostgreSQL mode is
-TODO: it was not verified end to end.
+`docs/database_and_agent_tools.md`, `docs/stage2_snapshots.md` and `database/gold_loader.py`.
+
+All schemas (events, snapshots, gold and stage 4) are applied with one command and verified on PostgreSQL 16
+(05.12.2026, clean database, psycopg2):
+
+```bash
+py -m database.init_db            # create everything, safe to repeat
+py -m database.init_db --check    # only check that tables, columns and the view are in place
+py -m database.init_db --smoke    # two domains x two methods per person, then rollback
+py -m database.gold_loader import-people eval/gold_real/gold_people_<name>.csv
+```
+
+Not verified on PostgreSQL yet: loading events and snapshots (`loader.py`, `snapshots_loader.py`), the agent tools
+(`agent/tools.py`) and the Streamlit pages against a real PostgreSQL database.
 
 ### Tests
 

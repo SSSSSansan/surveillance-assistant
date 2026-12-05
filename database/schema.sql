@@ -1,5 +1,5 @@
 -- Схема журнала событий (T5, версия 2).
--- Проверялась только на SQLite. На PostgreSQL не запускалась.
+-- Проверена на SQLite и на PostgreSQL 16 (05.12.2026, `py -m database.init_db` на чистой базе, Python-код через psycopg2).
 --
 -- Соответствие полей events.json таблицам:
 --   верхний уровень файла:  video_id, camera_id, source  -> videos

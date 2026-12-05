@@ -151,8 +151,12 @@ check("«Save» без выбора цвета и типа: ошибка, в б�
 
 st = make_st(widgets={"color_": "red", "type_": "sweater", "color2_": "white", "vis_": "спиной"}, pressed=("save_",))
 err = run(st, c)
-cur = c.cursor(); cur.execute("SELECT color, color_2, type, visible, labeler, box_h, person_idx FROM labels_gold_people"); row = cur.fetchall()
-check("«Save»: запись с разметчиком и box_h, затем перезапуск", err == "Rerun" and row == [("red", "white", "sweater", "спиной", "Aigerim", 120.0, 0)], (err, row))
+check("«Save» без гендера: ошибка, в базу ничего", st.error.called and "gender" in str(st.error.call_args).lower()
+      and n(c, "SELECT COUNT(*) FROM labels_gold_people") == 0, st.error.call_args_list)
+st = make_st(widgets={"color_": "red", "type_": "sweater", "color2_": "white", "vis_": "спиной", "gender_": "female"}, pressed=("save_",))
+err = run(st, c)
+cur = c.cursor(); cur.execute("SELECT color, color_2, type, visible, labeler, box_h, person_idx, gender, dataset FROM labels_gold_people"); row = cur.fetchall()
+check("«Save»: запись с разметчиком, box_h, гендером и датасетом, затем перезапуск", err == "Rerun" and row == [("red", "white", "sweater", "спиной", "Aigerim", 120.0, 0, "female", "meva")], (err, row))
 
 st = make_st()
 run(st, c)
@@ -202,6 +206,75 @@ check("пустые таблицы: подсказка, а не ошибка", r
 st = make_st()
 run(st, empty, mode_pg=False)
 check("демо-режим: пояснение про PostgreSQL", any("Demo" in str(x) for x in calls(st, "info")))
+
+print("== этап 4: датасет, гендер, разрешение расхождений ==")
+from database import stage4_loader as s4
+
+# датасет kbtu: свои кропы, не смешиваются с meva
+(TMP / "full" / "kn_0000_p00.jpg").write_bytes(b"x")
+kc = [{"crop_id": "kn_0000_p00", "video_id": "kv1", "snapshot_id": "kn_0000", "person_idx": 0, "t": 0.0, "box_h": 150.0,
+       "kept": True, "reason": None, "frame_path": "frames/k.jpg", "path": "t.jpg", "full_path": "data/k/full/kn_0000_p00.jpg"}]
+pk = TMP / "kc.json"; pk.write_text(json.dumps(kc))
+c4 = new_db()
+check("загрузка кропов с --dataset kbtu", gl.load_crops_index(str(pk), c4, dataset="kbtu")["ok"]
+      and n(c4, "SELECT COUNT(*) FROM gold_crops WHERE dataset = 'kbtu'") == 1 and n(c4, "SELECT COUNT(*) FROM gold_crops WHERE dataset = 'meva'") == 2)
+check("плохой dataset отклонён", not gl.load_crops_index(str(pk), c4, dataset="x")["ok"])
+st = make_st(widgets={"gold_dataset": "kbtu"})
+run(st, c4)
+check("датасет kbtu: показан только кроп kbtu", len(calls(st, "image")) == 1 and "kn_0000_p00" in str(calls(st, "image")[0]), calls(st, "image"))
+st = make_st(widgets={"gold_dataset": "kbtu", "color_": "red", "type_": "coat", "gender_": "male"}, pressed=("save_",))
+run(st, c4)
+check("разметка в kbtu пишет dataset=kbtu и гендер", n(c4, "SELECT COUNT(*) FROM labels_gold_people WHERE dataset = 'kbtu' AND gender = 'male' AND video_id = 'kv1'") == 1)
+st = make_st(widgets={"gold_dataset": "meva"})
+run(st, c4)
+check("датасет meva: кропа kbtu нет в очереди", "kn_0000" not in str(calls(st, "image")))
+c5 = new_db()
+st = make_st(widgets={"gold_dataset": "kbtu"})
+check("нет данных датасета: подсказка про --dataset kbtu, не ошибка", run(st, c5) == "StopPage" and st.info.called
+      and "--dataset kbtu" in str(st.info.call_args) and not st.error.called)
+
+# режим «гендер»: добавляет гендер к своей разметке, цвет и тип не трогает
+c6 = new_db()
+gl.save_people_label(c6, V, "sn_0000", 0, "Aigerim", "green", "coat", "да")     # старая разметка без гендера
+gl.save_people_label(c6, V, "sn_0000", 1, "Arai", "red", "coat", "да")           # чужая: мне не нужна
+st = make_st(mode="Gender (labeled crops)")
+run(st, c6)
+check("гендер: показан мой размеченный кроп без гендера; цвет и тип не показаны",
+      len(calls(st, "image")) == 1 and "sn_0000_p00" in str(calls(st, "image")[0])
+      and "green" not in " ".join(str(x) for m in [st] + st.cols_made for x in m.mock_calls if "selectbox" not in str(x)))
+st = make_st(mode="Gender (labeled crops)", pressed=("gsave_",))
+run(st, c6)
+check("гендер: без выбора ошибка, в базу ничего", st.error.called and n(c6, "SELECT COUNT(*) FROM labels_gold_people WHERE gender IS NOT NULL") == 0)
+st = make_st(mode="Gender (labeled crops)", widgets={"ggender_": "female"}, pressed=("gsave_",))
+check("гендер: сохранение и перезапуск", run(st, c6) == "Rerun")
+cur = c6.cursor(); cur.execute("SELECT color, type, gender FROM labels_gold_people WHERE labeler = 'Aigerim'")
+check("гендер добавлен, цвет и тип прежние", cur.fetchall() == [("green", "coat", "female")])
+check("чужая разметка не изменилась", n(c6, "SELECT COUNT(*) FROM labels_gold_people WHERE labeler = 'Arai' AND gender IS NULL") == 1)
+st = make_st(mode="Gender (labeled crops)")
+run(st, c6)
+check("гендер: всё сделано -> сообщение", st.success.called and not calls(st, "image"))
+check("save_gender_label без своей разметки отклоняется", not gl.save_gender_label(c6, V, "sn_0000", 1, "Aigerim", "male")[0])
+check("save_gender_label: плохое значение", not gl.save_gender_label(c6, V, "sn_0000", 0, "Aigerim", "x")[0])
+
+# режим разрешения расхождений
+c7 = new_db()
+for who, col in (("Aigerim", "red"), ("Arai", "blue"), ("Sania", "green")):
+    gl.save_people_label(c7, V, "sn_0000", 0, who, col, "coat", "да", gender="male")
+st = make_st(mode="Resolve disagreements")
+run(st, c7)
+rows_shown = [x.args[0] for x in calls(st, "dataframe") if x.args]
+check("разрешение: предупреждение, картинка и ответы всех трёх",
+      st.warning.called and len(calls(st, "image")) == 1 and rows_shown and len(rows_shown[0]) == 3, rows_shown)
+st = make_st(mode="Resolve disagreements", widgets={"rcolor_": "blue", "rtype_": "coat", "rvis_": "да", "rgender_": "male"},
+             pressed=("rsave_",))
+check("разрешение: сохранение и перезапуск", run(st, c7) == "Rerun")
+cur = c7.cursor(); cur.execute("SELECT color, type, gender, resolved_by FROM gold_people_resolved")
+check("решение записано с именем", cur.fetchall() == [("blue", "coat", "male", "Aigerim")])
+check("исходные метки не затёрты", n(c7, "SELECT COUNT(DISTINCT color) FROM labels_gold_people") == 3)
+cur = c7.cursor(); cur.execute("SELECT color, source FROM gold_people_consensus"); check("вью: итог = решение", cur.fetchall() == [("blue", "resolved")])
+st = make_st(mode="Resolve disagreements")
+run(st, c7)
+check("разрешение: расхождений не осталось", st.success.called and not calls(st, "image"))
 
 check("меню содержит Labeling", ("labeling", "Labeling", "pages/3_Labeling.py") in ui_theme.NAV)
 print(f"\nИТОГО провалов: {FAILS}")

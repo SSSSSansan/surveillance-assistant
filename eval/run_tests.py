@@ -20,6 +20,7 @@ STEPS = [
     "eval.test_snapshots",
     "eval.test_gold",
      "eval.test_labeling",
+    "eval.test_stage4",
     "eval.test_design",
     "eval.test_report",
     "eval.test_make_questions",

@@ -3,7 +3,8 @@
 -- (нужна таблица videos). Повторный запуск безопасен (IF NOT EXISTS).
 --   psql "$DATABASE_URL" -f database/schema_snapshots.sql
 --   или: python -m database.snapshots_loader --init-schema
--- Проверялось только на SQLite; на PostgreSQL не запускалось.
+-- Схема проверена на SQLite и на PostgreSQL 16 (05.12.2026, `py -m database.init_db` на чистой базе).
+-- Загрузка срезов (snapshots_loader) на PostgreSQL не проверялась.
 --
 -- snapshots.json (Арай: кадры и people_count, Панда: people[...] с одеждой) -> эти две таблицы.
 -- person_idx: номер человека внутри ОДНОГО среза. Это НЕ track_id: срезы не связаны трекингом.

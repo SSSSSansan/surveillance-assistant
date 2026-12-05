@@ -46,7 +46,7 @@ def crop(i, snap="sn_0000", kept=True, reason=None):
 
 # --- схема
 c = db()
-check("схема: 5 таблиц", n(c, "SELECT COUNT(*) FROM sqlite_master WHERE type='table'") == 5)
+check("схема: 5 таблиц эталона + 6 таблиц этапа 4", n(c, "SELECT COUNT(*) FROM sqlite_master WHERE type='table'") == 11)
 gl.apply_schema(c)
 check("схема: повторный запуск безопасен", True)
 
@@ -148,7 +148,7 @@ f.write_text("video_id,snapshot_id,true_people_count,labeler\n" + f"{V},sn_0001,
 check("import: мусор отклонён", not gl.import_frames_csv(f, c)["ok"])
 
 pr = gl.progress(c, "Aigerim")
-check("прогресс", pr == {"people_done": 1, "people_total": 3, "frames_done": 2, "frames_total": 3}, pr)
+check("прогресс", pr == {"people_done": 1, "people_total": 3, "frames_done": 2, "frames_total": 3, "gender_done": 0}, pr)
 
 # --- экспорт и совместимость с score_methods
 out = TMP / "exp"
