@@ -78,3 +78,47 @@ def bucket_of(box_h) -> str:
     if box_h is None:
         return "unknown_h"
     return "<80" if box_h < 80 else ("80-150" if box_h <= 150 else ">150")
+
+
+# ---- stage 4 (week 1): intervals, macro-F1 over gold classes, paired test -------------------------------------
+def wilson_interval(k: int, n: int, z: float = 1.96) -> tuple:
+    """95 % Wilson interval for a share k/n -> (low, high). n == 0 -> (nan, nan).
+    At ~300 objects and p ~ 0.85 the half-width is about 4 percentage points, at p = 0.5 about 5.7."""
+    if n <= 0:
+        return float("nan"), float("nan")
+    p = k / n
+    d = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / d
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / d
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def macro_f1_gold(gold: list, pred: list) -> float:
+    """Macro-F1 over the classes present in GOLD only (the way sklearn f1_score(labels=sorted(set(gold))) does it
+    and the way table 6.1 of stage 3 was made). A predicted label that is absent from gold adds no class,
+    but its predictions still count as false positives of nothing -> they only cost recall of gold classes.
+    NOTE: metrics.macro_f1 above also averages over classes seen only in predictions; the two numbers differ."""
+    labels = sorted(set(gold))
+    if not labels:
+        return float("nan")
+    out = []
+    for c in labels:
+        tp = sum(1 for g, p in zip(gold, pred) if g == c and p == c)
+        fp = sum(1 for g, p in zip(gold, pred) if p == c and g != c)
+        fn = sum(1 for g, p in zip(gold, pred) if g == c and p != c)
+        out.append(2 * tp / (2 * tp + fp + fn) if (tp + fp + fn) else 0.0)
+    return sum(out) / len(out)
+
+
+def mcnemar_exact_p(correct_a: list, correct_b: list) -> float:
+    """Two-sided exact McNemar p-value for two methods scored on the SAME objects (lists of bool).
+    Only the objects where exactly one of the methods is right matter. All-equal -> 1.0."""
+    from math import comb
+    b = sum(1 for x, y in zip(correct_a, correct_b) if x and not y)
+    c = sum(1 for x, y in zip(correct_a, correct_b) if y and not x)
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    p = 2 * sum(comb(n, i) for i in range(0, k + 1)) / 2 ** n
+    return min(1.0, p)

@@ -7,6 +7,9 @@ Variants for ONE-PERSON CROPS (mode R1 'crop'):
      variant of "two steps"; the alternative is to resend the image in step 2)
   C  few-shot: 3 labelled crops from vlm/fewshot.json as previous chat turns, then the same text as A
   D  as A, plus "clothing_color_2" (second most likely color) and "confidence" 0..1
+  E  as A (same wording, same vocabulary), plus "gender": male / female / unknown (stage 4, T54). The gender is the
+     apparent outward appearance seen in the crop, NOT an identity; "unknown" is allowed and expected when the
+     person is turned away, tiny, hidden or cannot be judged.
 Frame modes (R2 frame-count, R3 frame-list, R4 boxes) use variant A only.
 
 The vocabulary is NOT changed: 14 colors, 12 types, unknown (imported from describe_snapshot).
@@ -18,7 +21,7 @@ from pathlib import Path
 
 import describe_snapshot as ds
 
-VARIANTS = ("A", "B", "C", "D")
+VARIANTS = ("A", "B", "C", "D", "E")
 MODES = ("crop", "frame-count", "frame-list", "boxes")
 MODE_CODES = {"R1": "crop", "R2": "frame-count", "R3": "frame-list", "R4": "boxes"}
 
@@ -69,6 +72,35 @@ Rules:
 {ds.TYPE_RULES}
 Answer with strict JSON and nothing else, in exactly this form:
 {{"clothing_color": "...", "clothing_color_2": "...", "clothing_type": "...", "confidence": 0.0, "description": "..."}}"""
+
+# E: prompt A + gender. Built from PROMPT_A by two checked replacements, so A and E stay word-for-word the same
+# everywhere else (the colour/type answers of E can then be compared with A on the same crops).
+GENDER_VALUES = ("male", "female", "unknown")
+_E_FORM_OLD = '{"clothing_color": "...", "clothing_type": "...", "description": "..."}'
+_E_FORM_NEW = '{"clothing_color": "...", "clothing_type": "...", "gender": "...", "description": "..."}'
+_E_GENDER_ITEM = ('- "gender": the APPARENT gender of the person as it looks in this crop: "male", "female" or '
+                  '"unknown". This is only an outward visual impression, not an identity. Use "unknown" if the person '
+                  'is turned away, very small, blurred, cut off or hidden so that you cannot tell. Do not guess.\n')
+_E_ANCHOR = '- "description": one short English sentence'
+assert _E_FORM_OLD in PROMPT_A and _E_ANCHOR in PROMPT_A, "prompt A changed: update prompt E in vlm/prompts.py"
+PROMPT_E = PROMPT_A.replace(_E_ANCHOR, _E_GENDER_ITEM + _E_ANCHOR, 1).replace(_E_FORM_OLD, _E_FORM_NEW, 1)
+
+GENDER_ALIASES = {"man": "male", "m": "male", "boy": "male", "masculine": "male", "male person": "male",
+                  "woman": "female", "f": "female", "girl": "female", "feminine": "female", "female person": "female",
+                  "n/a": "unknown", "none": "unknown", "null": "unknown", "unclear": "unknown", "not sure": "unknown",
+                  "cannot tell": "unknown", "undetermined": "unknown", "": "unknown"}
+
+
+def normalize_gender(value, warnings: list = None, where: str = "") -> str:
+    """Anything -> male / female / unknown. A missing or unusable value becomes "unknown" (never a guess)."""
+    v = str(value).strip().lower() if value is not None else ""
+    v = GENDER_ALIASES.get(v, v)
+    if v in GENDER_VALUES:
+        return v
+    if warnings is not None:
+        warnings.append(f"{where}: gender {value!r} not in vocabulary -> unknown")
+    return "unknown"
+
 
 # --------------------------------------------------------------- frames ---
 # Counting rule = the labelling rule of the gold standard (STAGE3_PLAN section 2).

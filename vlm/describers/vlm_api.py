@@ -10,9 +10,9 @@ Parsing and vocabulary normalisation are IMPORTED from describe_snapshot (no cop
 temperature is always 0. Only the standard library is needed here (+ Pillow/OpenCV through imgutil
 for the frame size in R4, optional).
 
-NOT VERIFIED without the GPU server: `disable_thinking` (chat_template_kwargs.enable_thinking=false)
-is accepted by the vLLM build in use; images as base64 data URLs for every model; few-shot (several
-images in one request) needs a --limit-mm-per-prompt larger than 1 on the server.
+Проверено на сервере 25.11.2026 (vLLM 0.34.0): `disable_thinking` (chat_template_kwargs.enable_thinking=false)
+is accepted (Qwen3.5-4B answers contain no <think>); images as base64 data URLs work for all four models;
+few-shot (several images in one request) works with --limit-mm-per-prompt '{"image": 4}' on the server (26.11.2026).
 
 Every result carries raw_response (model text before <think> stripping), prompt_tokens, completion_tokens and
 finish_reason. finish_reason == "length" (cut at max_tokens) -> status "truncated", value None: a cut JSON is
@@ -97,6 +97,24 @@ def parse_crop_d(text: str, idx: int = 0):
         c2 = None
     person["clothing_color_2"] = c2
     person["confidence"] = _confidence(data.get("confidence"), warnings, where)
+    return person, warnings
+
+
+def parse_crop_e(text: str, idx: int = 0):
+    """Variant E answer (prompt A + gender) -> (person dict, warnings); (None, warnings) if unparseable.
+    person = the stage-2 person plus "gender" (male / female / unknown); a missing gender key is "unknown"."""
+    person, warnings = ds.parse_person(text, idx)
+    if person is None:
+        return None, warnings
+    data = ds.extract_json(text)
+    if isinstance(data, list):
+        data = data[0]
+    elif isinstance(data, dict) and isinstance(data.get("people"), list):
+        data = data["people"][0]
+    raw = data.get("gender") if isinstance(data, dict) else None
+    if raw is None:
+        warnings.append(f"person {idx}: gender missing -> unknown")
+    person["gender"] = prompts.normalize_gender(raw, warnings, f"person {idx}")
     return person, warnings
 
 
@@ -189,7 +207,7 @@ class VlmApiDescriber(Describer):
                    "max_tokens": self.max_tokens if self.max_tokens is not None else max_tokens, "messages": messages}
         payload.update(self.extra)
         if self.disable_thinking:
-            payload["chat_template_kwargs"] = {"enable_thinking": False}  # NOT VERIFIED on the server
+            payload["chat_template_kwargs"] = {"enable_thinking": False}  # проверено на сервере 25.11.2026
         req = urllib.request.Request(self.api_url, data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -274,11 +292,12 @@ class VlmApiDescriber(Describer):
                     msgs.append({"role": "assistant", "content": answer})
                 msgs.append(self._user(prompts.PROMPT_C, crop_data_url))
             else:
-                msgs = [self._user(prompts.PROMPT_D if v == "D" else prompts.PROMPT_A, crop_data_url)]
+                msgs = [self._user({"D": prompts.PROMPT_D, "E": prompts.PROMPT_E}.get(v, prompts.PROMPT_A), crop_data_url)]
 
             def pipeline():
                 return self._chat(msgs, MAX_TOKENS_CROP)
-            parser = (lambda t: parse_crop_d(t, person_idx)) if v == "D" else (lambda t: ds.parse_person(t, person_idx))
+            parser = {"D": lambda t: parse_crop_d(t, person_idx),
+                      "E": lambda t: parse_crop_e(t, person_idx)}.get(v, lambda t: ds.parse_person(t, person_idx))
 
         r = self._run(pipeline, parser, label)
         rec = self._record(r["value"]) if r["status"] == "ok" else None
@@ -338,7 +357,8 @@ class VlmApiDescriber(Describer):
     def _record(self, p: dict) -> dict:
         return make_answer(color=p["clothing_color"], color_2=p.get("clothing_color_2"), type=p["clothing_type"],
                            confidence=p.get("confidence"), description=p.get("description", "") or "",
-                           method=self.method, mode=self.mode, prompt_variant=self.prompt_variant)
+                           method=self.method, mode=self.mode, prompt_variant=self.prompt_variant,
+                           gender=p.get("gender"))
 
     def describe(self, img_bgr) -> dict:
         """Describer.describe: BGR crop (numpy, as cv2.imread gives) -> one contract answer (mode R1 only).

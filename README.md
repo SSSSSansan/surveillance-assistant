@@ -96,8 +96,11 @@ The endpoint and model can also be changed in "Connection settings" on the page.
 
 ```bash
 export DATABASE_URL=postgresql://<user>:<password>@localhost:5432/<db>
-python -m database.snapshots_loader --init-schema && python -m database.snapshots_loader snapshots.json
+python -m database.snapshots_loader --init-schema && python -m database.snapshots_loader database/seed_snapshots.json
 ```
+
+`database/seed_snapshots.json` is synthetic demo data. For a real video pass the snapshots file produced by the
+CV and VLM steps instead (same format; it is not stored in the repository).
 
 The full loading steps for events, VLM descriptions, embeddings and gold tables are in
 `docs/database_and_agent_tools.md`, `docs/stage2_snapshots.md` and `database/gold_loader.py`. PostgreSQL mode is
@@ -142,7 +145,7 @@ python3 -m eval.test_cv_methods
     and a benchmark of local LLMs for the agent.
   - See `docs/stage3_vlm_results.md` and `docs/stage3_runbook.md`.
 
-Stage 3 is complete: VLM benchmark finished; see docs/stage3_vlm_results.md
+Stage 3 VLM benchmark is complete; end-to-end run and some front-end pages are still in progress. See docs/stage3_vlm_results.md
 
 ## 7. Data
 
