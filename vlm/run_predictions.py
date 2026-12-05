@@ -35,6 +35,7 @@ flat crops line (Arai's results/<method>__crop__<variant>.jsonl, read by `python
 written to --out-flat (default <out folder>/flat/<out stem>.jsonl, so summarize_runs does not see it):
              {"video_id","snapshot_id","person_idx","crop_id","box_h","box","sec","color","color_2","type",
               "confidence","description","method","mode","prompt_variant","status","finish_reason","error","raw_response"}
+             (variant E, prompt A + gender, adds "gender": male|female|unknown after "description"; other variants: no such key)
              a line that is NOT ok (truncated, error, skipped) has color = type = "unknown": score_methods then
              counts it as a miss (it skips only people with no line at all) and it shows in the unknown share.
 count line : {"video_id","snapshot_id","mode","method","model","people_count"|null,"seconds","status","error",
@@ -171,7 +172,7 @@ def find_crop(c):
 def flat_row(r, method, variant):
     """Our crops line -> Arai's flat line. Not ok -> unknown answer (a miss for score_methods)."""
     rec = r.get("record") if r.get("status") == "ok" and isinstance(r.get("record"), dict) else None
-    ans = {k: rec.get(k) for k in CONTRACT} if rec else {
+    ans = {k: rec.get(k) for k in CONTRACT + (("gender",) if "gender" in rec else ())} if rec else {
         "color": "unknown", "color_2": None, "type": "unknown", "confidence": None, "description": "",
         "method": method, "mode": "crop", "prompt_variant": variant}
     return {**{k: r.get(k) for k in KEY_FIELDS}, "sec": r.get("seconds"), **ans, "status": r.get("status"),
@@ -419,7 +420,8 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--out-flat", help="crops: Arai's flat format (default <out folder>/flat/<out stem>.jsonl)")
     ap.add_argument("--api-url", default=DEFAULT_URL)
-    ap.add_argument("--variant", default="A", choices=["A", "B", "C", "D"], help="crops only")
+    ap.add_argument("--variant", default="A", choices=["A", "B", "C", "D", "E"],
+                    help="crops only; E = A + gender (male/female/unknown)")
     ap.add_argument("--fewshot-examples", help="crops, --variant C: json with the few-shot examples "
                                                 "(eval/gold_real/fewshot_examples.json)")
     ap.add_argument("--limit-images", type=int, default=4,

@@ -100,6 +100,24 @@ def parse_crop_d(text: str, idx: int = 0):
     return person, warnings
 
 
+def parse_crop_e(text: str, idx: int = 0):
+    """Variant E answer (prompt A + gender) -> (person dict, warnings); (None, warnings) if unparseable.
+    person = the stage-2 person plus "gender" (male / female / unknown); a missing gender key is "unknown"."""
+    person, warnings = ds.parse_person(text, idx)
+    if person is None:
+        return None, warnings
+    data = ds.extract_json(text)
+    if isinstance(data, list):
+        data = data[0]
+    elif isinstance(data, dict) and isinstance(data.get("people"), list):
+        data = data["people"][0]
+    raw = data.get("gender") if isinstance(data, dict) else None
+    if raw is None:
+        warnings.append(f"person {idx}: gender missing -> unknown")
+    person["gender"] = prompts.normalize_gender(raw, warnings, f"person {idx}")
+    return person, warnings
+
+
 def parse_count(text: str):
     """R2 answer {"people_count": N} -> (int, warnings); (None, warnings) if unusable."""
     data = ds.extract_json(text)
@@ -274,11 +292,12 @@ class VlmApiDescriber(Describer):
                     msgs.append({"role": "assistant", "content": answer})
                 msgs.append(self._user(prompts.PROMPT_C, crop_data_url))
             else:
-                msgs = [self._user(prompts.PROMPT_D if v == "D" else prompts.PROMPT_A, crop_data_url)]
+                msgs = [self._user({"D": prompts.PROMPT_D, "E": prompts.PROMPT_E}.get(v, prompts.PROMPT_A), crop_data_url)]
 
             def pipeline():
                 return self._chat(msgs, MAX_TOKENS_CROP)
-            parser = (lambda t: parse_crop_d(t, person_idx)) if v == "D" else (lambda t: ds.parse_person(t, person_idx))
+            parser = {"D": lambda t: parse_crop_d(t, person_idx),
+                      "E": lambda t: parse_crop_e(t, person_idx)}.get(v, lambda t: ds.parse_person(t, person_idx))
 
         r = self._run(pipeline, parser, label)
         rec = self._record(r["value"]) if r["status"] == "ok" else None
@@ -338,7 +357,8 @@ class VlmApiDescriber(Describer):
     def _record(self, p: dict) -> dict:
         return make_answer(color=p["clothing_color"], color_2=p.get("clothing_color_2"), type=p["clothing_type"],
                            confidence=p.get("confidence"), description=p.get("description", "") or "",
-                           method=self.method, mode=self.mode, prompt_variant=self.prompt_variant)
+                           method=self.method, mode=self.mode, prompt_variant=self.prompt_variant,
+                           gender=p.get("gender"))
 
     def describe(self, img_bgr) -> dict:
         """Describer.describe: BGR crop (numpy, as cv2.imread gives) -> one contract answer (mode R1 only).

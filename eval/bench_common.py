@@ -79,14 +79,20 @@ def people_key(row) -> tuple:
 
 
 def load_gold_people(path, video_id=None, exclude_visible=()) -> tuple:
-    """Gold CSV -> (consensus dict, info).
+    """Gold CSV (one path, a list of paths or masks) -> (consensus dict, info).
     consensus[key] = {color, color_2, type, visible, box_h, labelers}; a field with a tie is None.
     info = {"n_objects", "n_labelers", "n_color_ties", "n_type_ties"}"""
+    import glob as _glob
+    paths = [path] if isinstance(path, (str, Path)) else list(path)  # stage 4: one file per labeler, masks allowed
+    files = [f for p_ in paths for f in (sorted(_glob.glob(str(p_))) or [str(p_)])]
     by_key = defaultdict(list)
-    for r in read_csv(path):
-        if video_id and r["video_id"] != video_id:
-            continue
-        by_key[people_key(r)].append(r)
+    for one in files:
+        for r in read_csv(one):
+            if video_id and r["video_id"] != video_id:
+                continue
+            if not r.get("labeler"):
+                r["labeler"] = Path(one).stem
+            by_key[people_key(r)].append(r)
     gold, color_ties, type_ties, labelers = {}, 0, 0, set()
     for k, rows in by_key.items():
         labelers.update(r["labeler"] for r in rows)
@@ -100,6 +106,9 @@ def load_gold_people(path, video_id=None, exclude_visible=()) -> tuple:
         gold[k] = {"color": color, "color_2": majority([r.get("color_2") for r in rows]), "type": typ,
                    "visible": vis, "box_h": hs[0] if hs else None,
                    "labelers": sorted({r["labeler"] for r in rows})}
+        g = majority([r.get("gender") for r in rows])  # stage 4: only when the files have a gender column
+        if g is not None:
+            gold[k]["gender"] = g
     return gold, {"n_objects": len(gold), "n_labelers": len(labelers),
                   "n_color_ties": color_ties, "n_type_ties": type_ties}
 

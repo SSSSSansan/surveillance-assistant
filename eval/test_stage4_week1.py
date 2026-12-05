@@ -1,0 +1,335 @@
+"""Tests of stage 4, week 1 (Saniya): consensus, score_consensus, gender, pseudo_labels, cascade, bench_clothing dataset.
+Synthetic data only (video_id contains 'synthetic'); no GPU, no server, no real crops.   py -m pytest eval/test_stage4_week1.py"""
+import csv
+import json
+import random
+from pathlib import Path
+
+import pytest
+
+from eval import bench_common  # noqa: F401  (puts vlm/ on sys.path)
+from eval import cascade, consensus, gender_eval, metrics as M, score_consensus as sc
+from eval.bench_common import write_csv
+from vlm import pseudo_labels as pl
+
+VID = "synthetic_stage4_a"
+HEAD = ["video_id", "snapshot_id", "person_idx", "color", "color_2", "type", "visible", "box_h", "labeler", "gender"]
+
+
+def labels(tmp_path, per_labeler: dict, name="gold_people_{}.csv") -> list:
+    """per_labeler = {"Ann": [(person_idx, color, type, visible, gender), ...]} -> one CSV per labeler."""
+    paths = []
+    for lab, items in per_labeler.items():
+        rows = [[VID, "sn_0000", i, c, "", t, v, 120.0, lab, g] for i, c, t, v, g in items]
+        p = tmp_path / name.format(lab)
+        write_csv(p, HEAD, rows)
+        paths.append(str(p))
+    return paths
+
+
+# ---------------------------------------------------------------- consensus ---
+def test_vote_rules():
+    assert consensus.vote([("a", "x"), ("b", "x"), ("c", "y")])[:2] == ("x", consensus.MAJORITY)
+    assert consensus.vote([("a", "x"), ("b", "x"), ("c", "x")])[:2] == ("x", consensus.UNANIMOUS)
+    assert consensus.vote([("a", "x"), ("b", "y"), ("c", "z")])[:2] == ("", consensus.DISPUTE)
+    assert consensus.vote([("a", "x"), ("b", "y")])[:2] == ("", consensus.DISPUTE)
+    assert consensus.vote([("a", "x"), ("b", "")])[:2] == ("x", consensus.SINGLE)
+    assert consensus.vote([("a", ""), ("b", "")])[:2] == ("", consensus.NONE_)
+
+
+def test_consensus_files_and_no_overwrite(tmp_path):
+    paths = labels(tmp_path, {
+        "Ann": [(0, "black", "jacket", "да", "male"), (1, "red", "coat", "да", "female")],
+        "Bob": [(0, "black", "jacket", "да", "male"), (1, "pink", "hoodie", "да", "unknown")],
+        "Cy": [(0, "gray", "jacket", "да", "male"), (1, "blue", "shirt", "не видно", "female")]})
+    before = {p: Path(p).read_bytes() for p in paths}
+    res = consensus.run(paths, tmp_path / "out")
+    cons = {c["person_idx"]: c for c in res["consensus"]}
+    assert cons[0]["color_final"] == "black" and cons[0]["color_status"] == consensus.MAJORITY
+    assert cons[1]["color_final"] == "" and cons[1]["color_status"] == consensus.DISPUTE  # all three differ: left empty
+    assert cons[1]["type_final"] == "" and cons[1]["gender_final"] == "female"
+    assert {d["field"] for d in res["disputes"]} == {"color", "type"}
+    assert all(d["decision"] == "" for d in res["disputes"])
+    assert before == {p: Path(p).read_bytes() for p in paths}  # source labels untouched
+    assert (tmp_path / "out" / "people_consensus.csv").exists() and (tmp_path / "out" / "consensus_summary.md").exists()
+
+
+def test_consensus_without_gender_column(tmp_path):
+    p = tmp_path / "gold_people_x.csv"
+    write_csv(p, HEAD[:-1], [[VID, "sn_0000", 0, "black", "", "jacket", "да", 100.0, "Ann"]])
+    res = consensus.run([str(p)], tmp_path / "out")
+    assert "gender_final" not in res["consensus"][0]
+
+
+def test_consensus_refuses_gold_real_folder(tmp_path):
+    (tmp_path / "gold_real").mkdir()
+    p = labels(tmp_path, {"Ann": [(0, "black", "jacket", "да", "male")]})
+    with pytest.raises(SystemExit):
+        consensus.run(p, tmp_path / "gold_real")
+
+
+# ------------------------------------------------------------------ metrics ---
+def test_wilson_and_f1_and_mcnemar():
+    lo, hi = M.wilson_interval(255, 300)
+    assert 0.80 < lo < 0.85 < hi < 0.89 and (hi - lo) / 2 < 0.045
+    assert M.wilson_interval(0, 0)[0] != M.wilson_interval(0, 0)[0]  # nan
+    # classes only in predictions do not enter the gold-class macro-F1
+    assert M.macro_f1_gold(["a", "a", "b"], ["a", "c", "b"]) == pytest.approx((2 / 3 + 1.0) / 2)
+    assert M.mcnemar_exact_p([True] * 10, [False] * 10) < 0.01
+    assert M.mcnemar_exact_p([True, False], [True, False]) == 1.0
+
+
+def test_leader_group_winner_only_if_gap_exceeds_interval():
+    def mk(acc, n=300):
+        k = round(acc * n)
+        lo, hi = M.wilson_interval(k, n)
+        return {"color_acc": k / n, "color_lo": lo, "color_hi": hi}
+    tie = sc.leader_group([("A", mk(0.85)), ("B", mk(0.83)), ("C", mk(0.60))], "color")
+    assert tie[3] is None and set(tie[1]) == {"A", "B"}
+    win = sc.leader_group([("A", mk(0.90)), ("B", mk(0.70))], "color")
+    assert win[3] == "A"
+
+
+def test_score_consensus_gold_filters(tmp_path):
+    paths = labels(tmp_path, {
+        "Ann": [(0, "black", "jacket", "да", ""), (1, "red", "coat", "не видно", ""), (2, "blue", "shirt", "да", "")],
+        "Bob": [(0, "black", "jacket", "да", ""), (1, "red", "coat", "не видно", ""), (2, "green", "hoodie", "да", "")],
+        "Cy": [(0, "black", "jacket", "да", ""), (1, "red", "coat", "не видно", ""), (2, "gray", "sweater", "да", "")]})
+    consensus.run(paths, tmp_path / "c")
+    gold = sc.load_gold(tmp_path / "c" / "people_consensus.csv", "meva")
+    assert list(gold) == [(VID, "sn_0000", 0)]  # 'не видно' dropped, color dispute dropped
+    ex = {(VID, "sn_0000", 0)}
+    assert sc.load_gold(tmp_path / "c" / "people_consensus.csv", "meva", ex) == {}
+
+
+# ------------------------------------------------------------------- gender ---
+def test_prompt_e_is_prompt_a_plus_gender():
+    import prompts
+    a, e = prompts.PROMPT_A, prompts.PROMPT_E
+    assert e != a and '"gender"' in e and "male" in e and "unknown" in e
+    assert e.replace(prompts._E_GENDER_ITEM, "").replace('"gender": "...", ', "") == a  # nothing else changed
+    assert "E" in prompts.VARIANTS and prompts.VARIANTS[:4] == ("A", "B", "C", "D")
+
+
+def test_parse_gender_and_old_answers_unchanged():
+    from vlm.describers import vlm_api
+    from vlm.describers.base import make_answer
+    p, w = vlm_api.parse_crop_e('{"clothing_color": "black", "clothing_type": "jacket", "gender": "Woman", "description": "x"}')
+    assert p["gender"] == "female" and p["clothing_color"] == "black"
+    p, w = vlm_api.parse_crop_e('{"clothing_color": "black", "clothing_type": "jacket", "description": "x"}')
+    assert p["gender"] == "unknown" and any("gender" in x for x in w)
+    p, _ = vlm_api.parse_crop_e('{"clothing_color": "red", "clothing_type": "coat", "gender": "robot", "description": "x"}')
+    assert p["gender"] == "unknown"
+    assert "gender" not in make_answer(color="red")  # old methods: contract unchanged
+    assert make_answer(color="red", gender="male")["gender"] == "male"
+
+
+def test_flat_row_has_gender_only_for_variant_e():
+    import run_predictions as rp
+    rec = {"color": "red", "color_2": None, "type": "coat", "confidence": None, "description": "", "method": "m",
+           "mode": "crop", "prompt_variant": "E", "gender": "male"}
+    row = rp.flat_row({"status": "ok", "record": rec, "video_id": "v", "snapshot_id": "s", "person_idx": 0}, "m", "E")
+    assert row["gender"] == "male"
+    row_a = rp.flat_row({"status": "ok", "record": {k: v for k, v in rec.items() if k != "gender"}, "video_id": "v",
+                         "snapshot_id": "s", "person_idx": 0}, "m", "A")
+    assert "gender" not in row_a
+
+
+def test_gender_eval_waits_without_labels_and_scores_with(tmp_path):
+    no = labels(tmp_path, {"Ann": [(0, "black", "jacket", "да", "")]})
+    assert gender_eval.run(no) == gender_eval.WAIT
+    paths = labels(tmp_path, {"Ann": [(0, "b", "j", "да", "male"), (1, "b", "j", "да", "female"), (2, "b", "j", "да", "unknown")],
+                              "Bob": [(0, "b", "j", "да", "male"), (1, "b", "j", "да", "female"), (2, "b", "j", "да", "male")],
+                              "Cy": [(0, "b", "j", "да", "male"), (1, "b", "j", "да", "male"), (2, "b", "j", "да", "female")]})
+    pred = tmp_path / "pred_E.jsonl"
+    rows = [{"video_id": VID, "snapshot_id": "sn_0000", "person_idx": i, "color": "black", "type": "jacket", "gender": g, "status": "ok"}
+            for i, g in enumerate(["male", "female", "unknown"])]
+    pred.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    md = gender_eval.run(paths, [str(pred)])
+    assert "Согласие разметчиков по гендеру" in md and "воспринимаемый" in md.lower() and "accuracy" in md
+
+
+# ------------------------------------------------------------- pseudo labels ---
+def idx_item(vid, sid, i, kept=True):
+    return {"crop_id": f"{sid}_p{i:02d}", "video_id": vid, "snapshot_id": sid, "person_idx": i, "box_h": 150.0, "kept": kept}
+
+
+def flat(vid, sid, i, color, typ, status="ok", gender=None):
+    r = {"video_id": vid, "snapshot_id": sid, "person_idx": i, "color": color, "type": typ, "status": status, "sec": 1.5,
+         "method": "vlm:x", "prompt_variant": "A"}
+    if gender:
+        r["gender"] = gender
+    return r
+
+
+def test_check_detects_leak_split_overlap_and_dupes():
+    train = [idx_item("2018-03-01.10-00-00.x", "sn_0000", 0), idx_item("2018-03-01.10-00-00.x", "sn_0000", 1)]
+    assert pl.check(train, {"2018-03-15.15-00-00.x"})["errors"] == []
+    leak = pl.check(train, {"2018-03-01.10-00-00.x"})
+    assert any(e.startswith(pl.LEAK) for e in leak["errors"])
+    same_day = pl.check(train, {"2018-03-01.12-00-00.y"})
+    assert same_day["errors"] == [] and same_day["warnings"]
+    dup = pl.check(train + [idx_item("2018-03-01.10-00-00.x", "sn_0000", 1)], set())
+    assert any("дубли" in e for e in dup["errors"])
+    bad = pl.check(train, {"t"}, {"train": {"a", "b"}, "test": {"b"}, "val": set()})
+    assert any("пересека" in e for e in bad["errors"])
+
+
+def test_merge_agreement_and_review_queue():
+    v = "2018-03-01.10-00-00.x"
+    items = [idx_item(v, "sn_0000", i) for i in range(5)] + [idx_item(v, "sn_0001", 0, kept=False)]
+    a = {pl.crop_key(r): r for r in [flat(v, "sn_0000", 0, "red", "coat"), flat(v, "sn_0000", 1, "red", "coat"),
+                                     flat(v, "sn_0000", 2, "unknown", "unknown"), flat(v, "sn_0000", 3, "red", "coat", "truncated")]}
+    b = {pl.crop_key(r): r for r in [flat(v, "sn_0000", 0, "red", "coat"), flat(v, "sn_0000", 1, "red", "jacket"),
+                                     flat(v, "sn_0000", 2, "unknown", "unknown"), flat(v, "sn_0000", 3, "red", "coat")]}
+    res = pl.merge(a, b, items)
+    assert [r["person_idx"] for r in res["agreed"]] == [0]  # 1: type differs, 2: both unknown, 3: not ok, 4: no answer
+    assert res["agreed"][0]["color"] == "red" and res["agreed"][0]["type"] == "coat"
+    assert [r["person_idx"] for r in res["review"]][0] == 1 or res["review"][0]["n_disagree"] >= res["review"][-1]["n_disagree"]
+    assert {r["person_idx"] for r in res["review"]} == {1, 2, 3, 4}
+    row1 = next(r for r in res["agreed"] + res["review"] if r["person_idx"] == 1)
+    assert row1.get("color_agreed") == "red" or row1.get("color_a") == "red"  # color agreed even if the crop did not pass
+    assert res["stats"]["n_crops"] == 5 and res["stats"]["n_agreed"] == 1  # the not-kept crop is not counted
+    kept_unknown = pl.merge(a, b, items, keep_unknown=True)
+    assert 2 in [r["person_idx"] for r in kept_unknown["agreed"]]
+
+
+def test_merge_refuses_test_videos_and_writes_files_otherwise(tmp_path):
+    v_train, v_test = "2018-03-01.10-00-00.x", VID
+    gold = labels(tmp_path, {"Ann": [(0, "black", "jacket", "да", "")]})  # its video_id (VID) is the MEVA test
+    idx = tmp_path / "idx.json"
+    idx.write_text(json.dumps([idx_item(v_train, "sn_0000", 0), idx_item(v_test, "sn_0000", 0)]), encoding="utf-8")
+    pa, pb = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    for p in (pa, pb):
+        p.write_text("\n".join(json.dumps(flat(v, "sn_0000", 0, "red", "coat")) for v in (v_train, v_test)), encoding="utf-8")
+    base = ["merge", "--preds-a", str(pa), "--preds-b", str(pb), "--crops-index", str(idx), "--gold", gold[0], "--out-dir", str(tmp_path / "o")]
+    assert pl.main(base) == 1 and not (tmp_path / "o").exists()  # leak -> nothing written
+    assert pl.main(base + ["--dry-run"]) == 1  # a dry run does not bypass the check ...
+    assert pl.main(base + ["--dry-run", "--allow-test-videos"]) == 0 and not (tmp_path / "o").exists()  # ... only the explicit flag does
+    idx.write_text(json.dumps([idx_item(v_train, "sn_0000", 0)]), encoding="utf-8")
+    assert pl.main(base) == 0
+    out = tmp_path / "o"
+    assert (out / "pseudo_labels.csv").exists() and (out / "review_queue.csv").exists() and (out / "pseudo_stats.md").exists()
+    text = (out / "pseudo_labels.csv").read_text(encoding="utf-8")
+    assert "description" not in text and "path" not in text  # attributes and ids only
+
+
+# ------------------------------------------------------------------ cascade ---
+CLS_HEAD = ["crop_id", "video_id", "dataset", "color_pred", "color_conf", "type_pred", "type_conf", "gender_pred", "gender_conf",
+            "ms_per_crop", "flags_edge", "flags_overlap", "flags_small"]
+
+
+def synthetic_case(tmp_path, n=120, seed=3):
+    """gold consensus + VLM (88 % right) + classifier (70 % right, confidence tied to being right)."""
+    rnd = random.Random(seed)
+    cols, typs = ["black", "white", "red", "blue", "gray"], ["jacket", "coat", "sweater"]
+    cons, cls_rows, vlm_rows = [], [], []
+    for i in range(n):
+        c, t = rnd.choice(cols), rnd.choice(typs)
+        cons.append({"dataset": "meva", "video_id": VID, "snapshot_id": f"sn_{i // 10:04d}", "person_idx": i % 10, "box_h": 150.0,
+                     "color_final": c, "type_final": t, "visible_final": "да"})
+        ok = rnd.random() < 0.7
+        conf = rnd.uniform(0.7, 1) if ok else rnd.uniform(0.2, 0.7)
+        cls_rows.append([f"sn_{i // 10:04d}_p{i % 10:02d}", VID, "meva", c if ok else rnd.choice(cols), round(conf, 3),
+                         t if ok else rnd.choice(typs), round(conf, 3), "unknown", 0.5, 4.0, 0, int(rnd.random() < .1), int(rnd.random() < .1)])
+        vlm_rows.append({"video_id": VID, "snapshot_id": f"sn_{i // 10:04d}", "person_idx": i % 10,
+                         "color": c if rnd.random() < .88 else rnd.choice(cols), "type": t if rnd.random() < .88 else rnd.choice(typs),
+                         "sec": 1.8, "status": "ok"})
+    gold = tmp_path / "people_consensus.csv"
+    write_csv(gold, list(cons[0]), [list(r.values()) for r in cons])
+    cls = tmp_path / "cls.csv"
+    write_csv(cls, CLS_HEAD, cls_rows)
+    vlm = tmp_path / "vlm.jsonl"
+    vlm.write_text("\n".join(json.dumps(r) for r in vlm_rows), encoding="utf-8")
+    return cls, vlm, gold
+
+
+def test_cascade_curve_bounds_and_files(tmp_path):
+    cls, vlm, gold = synthetic_case(tmp_path)
+    out = tmp_path / "casc"
+    rc = cascade.main(["--preds", str(cls), "--vlm-preds", str(vlm), "--gold", str(gold), "--out-dir", str(out), "--seeds", "20",
+                       "--banner", "> **SYNTHETIC**"])
+    assert rc == 0
+    for name in ("cascade_curve.csv", "cascade_report.md", "cascade_curve.png"):
+        assert (out / name).stat().st_size > 0
+    rows = list(csv.DictReader(open(out / "cascade_curve.csv", encoding="utf-8")))
+    by = {r["kind"]: [] for r in rows}
+    for r in rows:
+        by[r["kind"]].append(r)
+    assert len(by["cascade"]) == 5 and float(by["all_cls"][0]["share_vlm"]) == 0 and float(by["all_vlm"][0]["share_vlm"]) == 1
+    shares = [float(r["share_vlm"]) for r in by["cascade"]]
+    assert shares == sorted(shares)  # a higher threshold sends more crops to the VLM
+    assert float(by["all_vlm"][0]["color_acc"]) > float(by["all_cls"][0]["color_acc"])
+    assert all(float(r["sec_low"]) <= float(r["sec_high"]) for r in rows)
+    mid = by["cascade"][1]
+    assert float(mid["color_acc"]) > float(mid["rand_color_acc"])  # confidence router beats random on this data
+    assert "SYNTHETIC" in (out / "cascade_report.md").read_text(encoding="utf-8")
+
+
+def test_cascade_dry_run_writes_nothing_and_input_errors_are_clear(tmp_path, capsys):
+    cls, vlm, gold = synthetic_case(tmp_path)
+    out = tmp_path / "casc"
+    assert cascade.main(["--preds", str(cls), "--vlm-preds", str(vlm), "--gold", str(gold), "--out-dir", str(out), "--dry-run"]) == 0
+    assert not out.exists()
+    broken = tmp_path / "broken.csv"
+    broken.write_text("crop_id,video_id,color_pred\nsn_0000_p00,v,red\n", encoding="utf-8")
+    assert cascade.main(["--preds", str(broken), "--vlm-preds", str(vlm), "--gold", str(gold), "--out-dir", str(out)]) == 2
+    assert "нет колонок" in capsys.readouterr().out
+    text = cls.read_text(encoding="utf-8")
+    dup = tmp_path / "dup.csv"
+    dup.write_text(text + text.splitlines()[1] + "\n", encoding="utf-8")
+    assert cascade.main(["--preds", str(dup), "--vlm-preds", str(vlm), "--gold", str(gold), "--out-dir", str(out)]) == 2
+    assert "дважды" in capsys.readouterr().out
+
+
+def test_cascade_rename_and_no_flags(tmp_path):
+    cls, vlm, gold = synthetic_case(tmp_path)
+    lines = cls.read_text(encoding="utf-8").splitlines()
+    lines[0] = lines[0].replace("ms_per_crop", "ms").replace(",flags_edge,flags_overlap,flags_small", "")
+    short = tmp_path / "short.csv"
+    short.write_text("\n".join(",".join(l.split(",")[:10]) if i else l for i, l in enumerate(lines)), encoding="utf-8")
+    rc = cascade.main(["--preds", str(short), "--vlm-preds", str(vlm), "--gold", str(gold), "--out-dir", str(tmp_path / "o"),
+                       "--rename", "ms_per_crop=ms", "--no-flags", "--seeds", "5"])
+    assert rc == 0
+
+
+def test_router_flags_and_threshold():
+    rows = [{"color_conf": .9, "type_conf": .9, "flags": {"edge": False, "overlap": False, "small": False}},
+            {"color_conf": .9, "type_conf": .4, "flags": {"edge": False, "overlap": False, "small": False}},
+            {"color_conf": .99, "type_conf": .99, "flags": {"edge": True, "overlap": False, "small": False}}]
+    assert cascade.route(rows, 0.5, "min", ("edge", "overlap", "small")) == [False, True, True]
+    assert cascade.route(rows, 0.5, "min", ()) == [False, True, False]
+    assert cascade.route(rows, 0.5, "color", ()) == [False, False, False]
+    assert cascade.route(rows, None, "min", ("edge",)) == [False, False, True]
+
+
+# ------------------------------------------------------------ bench_clothing ---
+def test_bench_clothing_dataset_and_domain_table(tmp_path):
+    from eval import bench_clothing as bc
+    cls, vlm, gold_cons = synthetic_case(tmp_path)
+    raw = tmp_path / "gold_people_x.csv"
+    rows = list(csv.DictReader(open(gold_cons, encoding="utf-8")))
+    write_csv(raw, ["video_id", "snapshot_id", "person_idx", "color", "color_2", "type", "visible", "box_h", "labeler"],
+              [[r["video_id"], r["snapshot_id"], r["person_idx"], r["color_final"], "", r["type_final"], "да", 150.0, "Ann"] for r in rows])
+    out = tmp_path / "res"
+    import sys
+    sys.argv = ["bench", "--gold", str(raw), "--predictions", str(cls), "--method-name", "cls:syn", "--dataset", "meva",
+                "--out-dir", str(out)]
+    bc.main()
+    summ = list(csv.DictReader(open(out / "clothing_summary.csv", encoding="utf-8")))
+    assert summ[0]["dataset"] == "meva" and float(summ[0]["color_acc_lo"]) < float(summ[0]["color_acc"]) < float(summ[0]["color_acc_hi"])
+    runs = [json.loads(l) for l in open(out / "runs.jsonl", encoding="utf-8")] if (out / "runs.jsonl").exists() else []
+    assert not runs  # ready predictions: runs.jsonl comes from whoever made them
+    k = dict(summ[0], dataset="kbtu", run_id="clo_99999999_999999_zzzz", color_acc="0.5", color_acc_lo="0.4", color_acc_hi="0.6")
+    write_csv(out / "s2.csv", list(k), [list(r.values()) for r in summ] + [list(k.values())])
+    md = bc.domain_table(out / "s2.csv")
+    assert "MEVA" in md and "КБТУ" in md and "ждём прогон" not in md.split("accuracy цвета")[1].split("\n")[0]
+
+
+def test_load_gold_people_accepts_mask_and_keeps_old_signature(tmp_path):
+    paths = labels(tmp_path, {"Ann": [(0, "black", "jacket", "да", "male")], "Bob": [(0, "black", "coat", "да", "male")],
+                              "Cy": [(0, "gray", "jacket", "да", "female")]})
+    gold, info = bench_common.load_gold_people(str(tmp_path / "gold_people_*.csv"))
+    assert gold[(VID, "sn_0000", 0)]["color"] == "black" and gold[(VID, "sn_0000", 0)]["gender"] == "male" and info["n_labelers"] == 3
+    one, _ = bench_common.load_gold_people(paths[0])
+    assert one[(VID, "sn_0000", 0)]["type"] == "jacket"

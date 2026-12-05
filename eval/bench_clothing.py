@@ -6,6 +6,16 @@ Run a VLM on the gold crops:
 Score predictions made elsewhere (e.g. CV baselines of Arai), one JSON per line
 {"video_id","snapshot_id","person_idx","record":{contract},"seconds":0.1}:
     python -m eval.bench_clothing --gold ... --predictions preds.jsonl --method-name cv:hist
+or the classifier CSV contract of stage 4 (crop_id, video_id, dataset, color_pred, color_conf, type_pred, type_conf,
+ms_per_crop, ...; see eval/cascade.py; --rename 'наше=чужое' maps other column names):
+    python -m eval.bench_clothing --gold "eval/gold_real/gold_people_*.csv" --predictions cls_preds.csv --method-name cls:siglip_ft
+
+Stage 4 (T36): --gold takes several files / masks (one file per labeler: the standard is the majority of them),
+--dataset meva|kbtu is written to the summary, the metrics and runs.jsonl, and the "metric x domain" table
+is built from clothing_summary.csv (last run of every method per dataset), with 95 % intervals:
+    python -m eval.bench_clothing --domain-table [--summary eval/results/clothing_summary.csv] [--out-md table_domain.md]
+KBTU: --gold is the KBTU labels (dataset column or the KBTU files), --crops-index the KBTU crops index; no KBTU
+video or frame ever goes to the repository.
 
 Crops come from --crops-index (crops_index.json of Arai; format ASSUMED, see bench_common) when given,
 otherwise they are cut on the fly from the boxes in snapshots.json with vlm/imgutil.py.
@@ -26,7 +36,10 @@ from eval.bench_common import (RESULTS_DIR, SYNTH_BANNER, append_csv_row, append
 
 SUMMARY_HEADER = ["run_id", "video_id", "method", "mode", "prompt_variant", "n_scored", "color_acc", "type_acc",
                   "color_macro_f1", "type_macro_f1", "color_top2", "black_share_pred", "black_share_gold",
-                  "unknown_share_pred", "sec_per_crop", "repeat_color_disagree", "repeat_type_disagree", "synthetic"]
+                  "unknown_share_pred", "sec_per_crop", "repeat_color_disagree", "repeat_type_disagree", "synthetic",
+                  # stage 4: appended at the end so the old columns keep their place
+                  "dataset", "n_scored_type", "color_acc_lo", "color_acc_hi", "type_acc_lo", "type_acc_hi",
+                  "color_macro_f1_gold", "type_macro_f1_gold"]
 
 
 # ------------------------------------------------------------------ crops ---
@@ -96,6 +109,10 @@ def score(gold: dict, preds: dict, repeat_preds: dict = None) -> dict:
     pt = [rec(k)["type"] if rec(k) else None for k in tk]
     out["color_acc"], out["type_acc"] = M.accuracy(gc, pc), M.accuracy(gt, pt)
     out["color_macro_f1"], out["type_macro_f1"] = M.macro_f1(gc, pc), M.macro_f1(gt, pt)
+    # stage 4: macro-F1 over the gold classes (the definition of table 6.1) and 95 % Wilson intervals
+    out["color_macro_f1_gold"], out["type_macro_f1_gold"] = M.macro_f1_gold(gc, pc), M.macro_f1_gold(gt, pt)
+    out["color_acc_lo"], out["color_acc_hi"] = M.wilson_interval(sum(1 for g, p in zip(gc, pc) if g == p), len(gc))
+    out["type_acc_lo"], out["type_acc_hi"] = M.wilson_interval(sum(1 for g, p in zip(gt, pt) if g == p), len(gt))
     out["color_top2"] = M.top2_accuracy(gc, pc, p2)
     out["top2_has_color_2"] = any(x is not None for x in p2)  # False for prompts A/B/C: top-2 == top-1
     out["black_share_pred"] = M.share([x for x in pc if x is not None], "black")
@@ -127,7 +144,8 @@ def score(gold: dict, preds: dict, repeat_preds: dict = None) -> dict:
 
 # ---------------------------------------------------------------- outputs ---
 def report_md(meta: dict, m: dict) -> str:
-    parts = [f"# Одежда: {meta['method']} · {meta['mode']} · промпт {meta['prompt_variant']} · {meta['run_id']}\n"]
+    parts = [f"# Одежда: {meta['method']} · {meta['mode']} · промпт {meta['prompt_variant']} · {meta['run_id']} · "
+             f"домен {meta.get('dataset', 'meva')}\n"]
     if meta["synthetic"]:
         parts.append(SYNTH_BANNER)
     parts.append(f"Объектов в эталоне: {m['n_gold']}; оценено по цвету: {m['n_scored']}, по типу: {m['n_scored_type']}; "
@@ -175,7 +193,9 @@ def save_outputs(meta: dict, m: dict, preds: dict, out_dir=None) -> dict:
         rid, meta["video_id"], meta["method"], meta["mode"], meta["prompt_variant"], m["n_scored"], m["color_acc"],
         m["type_acc"], m["color_macro_f1"], m["type_macro_f1"], m["color_top2"], m["black_share_pred"],
         m["black_share_gold"], m["unknown_share_pred"], m["sec_per_crop"], m.get("repeat_color_disagree", ""),
-        m.get("repeat_type_disagree", ""), meta["synthetic"]])
+        m.get("repeat_type_disagree", ""), meta["synthetic"], meta.get("dataset", "meva"), m["n_scored_type"],
+        m["color_acc_lo"], m["color_acc_hi"], m["type_acc_lo"], m["type_acc_hi"],
+        m["color_macro_f1_gold"], m["type_macro_f1_gold"]])
     return paths
 
 
@@ -187,7 +207,21 @@ def exclude_fewshot(gold: dict, fewshot_path) -> dict:
     return {k: v for k, v in gold.items() if k not in drop}
 
 
-def load_predictions(path) -> dict:
+def load_predictions_csv(path, rename=None, dataset=None) -> dict:
+    """Classifier CSV contract (eval/cascade.py) -> the same dict as load_predictions: record with color/type/
+    confidence (the smaller of the two confidences), seconds = ms_per_crop / 1000. Flags are not needed here."""
+    from eval.cascade import load_classifier
+    preds = {}
+    for key, r in load_classifier(path, rename, dataset, need_flags=False).items():
+        rec = {"color": r["color"], "color_2": None, "type": r["type"], "confidence": min(r["color_conf"], r["type_conf"]),
+               "description": "", "method": "classifier", "mode": "crop", "prompt_variant": "-"}
+        preds[key] = {"record": rec, "seconds": r["ms"] / 1000, "status": "ok"}
+    return preds
+
+
+def load_predictions(path, rename=None, dataset=None) -> dict:
+    if str(path).lower().endswith(".csv"):
+        return load_predictions_csv(path, rename, dataset)
     preds = {}
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -199,7 +233,8 @@ def load_predictions(path) -> dict:
 
 
 def run_benchmark(gold: dict, gold_info: dict, video_id: str, describer=None, items=None, predictions=None,
-                  repeat_predictions=None, method=None, mode="crop", prompt_variant="A", repeat=1, workers=1, out_dir=None, params=None) -> dict:
+                  repeat_predictions=None, method=None, mode="crop", prompt_variant="A", repeat=1, workers=1, out_dir=None, params=None,
+                  dataset="meva") -> dict:
     """Core entry (also used by tests). Give a describer + items, OR ready predictions."""
     run_id, started, t0 = new_run_id("clo"), now_iso(), time.perf_counter()
     repeat_preds = None
@@ -216,18 +251,73 @@ def run_benchmark(gold: dict, gold_info: dict, video_id: str, describer=None, it
     m = score(gold, preds, repeat_preds)
     m["gold_info"] = gold_info
     meta = {"run_id": run_id, "video_id": video_id, "method": method, "mode": mode,
-            "prompt_variant": prompt_variant, "synthetic": is_synthetic(video_id)}
+            "prompt_variant": prompt_variant, "synthetic": is_synthetic(video_id), "dataset": dataset}
     paths = save_outputs(meta, m, preds, out_dir)
     if predictions is None:  # ready predictions: runs.jsonl comes from whoever produced them (the server)
       append_run({**meta, "model": getattr(describer, "model", None), "weights": None, "started_at": started,
                 "duration_sec": round(time.perf_counter() - t0, 2),
-                "params": {"bench": "clothing", "repeat": repeat, "workers": workers, **(params or {})}}, out_dir)
+                "params": {"bench": "clothing", "dataset": dataset, "repeat": repeat, "workers": workers, **(params or {})}}, out_dir)
     return {"meta": meta, "metrics": m, "paths": paths}
+
+
+def domain_table(summary_csv, out_md=None) -> str:
+    """Table "metric x domain" from clothing_summary.csv: for every method (method, mode, prompt) the LAST run of each
+    dataset. Accuracy cells carry the 95 % Wilson interval; the last column says whether the intervals of the two
+    domains do not overlap (a drop larger than the interval = a real transfer loss; overlap = not proven)."""
+    from eval.bench_common import read_csv
+    last = {}
+    for r in read_csv(summary_csv):
+        ds = r.get("dataset") or "meva"
+        key = (r["method"], r["mode"], r["prompt_variant"], ds)
+        if key not in last or r["run_id"] > last[key]["run_id"]:  # run_id starts with a timestamp
+            last[key] = r
+    methods = sorted({k[:3] for k in last})
+    fl = lambda v: float(v) if v not in (None, "") else float("nan")  # noqa: E731
+    pct = lambda v: "n/a" if v != v else f"{v * 100:.1f}"  # noqa: E731
+    rows = []
+    for m in methods:
+        a, b = last.get(m + ("meva",)), last.get(m + ("kbtu",))
+        name = f"{m[0]} {m[1]} {m[2]}"
+        for label, acc, lo, hi, n in (("accuracy цвета, %", "color_acc", "color_acc_lo", "color_acc_hi", "n_scored"),
+                                      ("accuracy типа, %", "type_acc", "type_acc_lo", "type_acc_hi", "n_scored_type")):
+            cells, ivs = [], []
+            for r in (a, b):
+                if r is None:
+                    cells.append("ждём прогон")
+                    ivs.append(None)
+                else:
+                    cells.append(f"{pct(fl(r[acc]))} [{pct(fl(r.get(lo)))}; {pct(fl(r.get(hi)))}] (n={r.get(n)})")
+                    ivs.append((fl(r.get(lo)), fl(r.get(hi)), fl(r[acc])))
+            if a is not None and b is not None:
+                drop = (ivs[0][2] - ivs[1][2]) * 100
+                sig = "да" if ivs[1][1] < ivs[0][0] else ("нет" if ivs[1][0] <= ivs[0][1] else "выше")
+                tail = [f"{drop:+.1f}", sig]
+            else:
+                tail = ["—", "—"]
+            rows.append([name, label] + cells + tail)
+        for label, key in (("macro-F1 цвета", "color_macro_f1_gold"), ("macro-F1 типа", "type_macro_f1_gold"),
+                           ("сек/кроп", "sec_per_crop")):
+            cells = [("ждём прогон" if r is None else f"{fl(r.get(key)):.3f}") for r in (a, b)]
+            rows.append([name, label] + cells + ["—", "—"])
+    md = ("# Метрика × домен: MEVA и КБТУ\n\n"
+          "Последний прогон каждого метода на каждом домене (`clothing_summary.csv`). Интервалы 95 %, Уилсон. "
+          "Столбец «падение» = MEVA − КБТУ в п.п.; «интервалы не пересекаются» = «да» только если верхняя граница КБТУ ниже нижней границы MEVA, "
+          "при «нет» падение не доказано (на КБТУ мало кропов).\n\n" +
+          md_table(["метод", "метрика", "MEVA", "КБТУ", "падение, п.п.", "интервалы не пересекаются"], rows) + "\n")
+    if out_md:
+        Path(out_md).parent.mkdir(parents=True, exist_ok=True)
+        Path(out_md).write_text(md, encoding="utf-8")
+    return md
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--gold", required=True)
+    ap.add_argument("--domain-table", action="store_true", help="only build the metric x domain table from --summary")
+    ap.add_argument("--summary", default=str(RESULTS_DIR / "clothing_summary.csv"))
+    ap.add_argument("--out-md", default=None)
+    ap.add_argument("--dataset", default="meva", choices=["meva", "kbtu"], help="domain of the gold and of the crops")
+    ap.add_argument("--rename", default="", help="classifier CSV: 'наше=чужое,...' for other column names")
+    ap.add_argument("--gold", nargs="+")
     ap.add_argument("--snapshots", help="snapshots.json (video_id, frame_path, boxes)")
     ap.add_argument("--frames-dir", default=".")
     ap.add_argument("--crops-index", default=None)
@@ -237,7 +327,7 @@ def main():
     ap.add_argument("--method-name", default=None, help="with --predictions: name of the method")
     ap.add_argument("--model", default="qwen3-vl-4b")
     ap.add_argument("--api-url", default="http://127.0.0.1:8765/v1/chat/completions")
-    ap.add_argument("--variant", default="A", choices=["A", "B", "C", "D"])
+    ap.add_argument("--variant", default="A", choices=["A", "B", "C", "D", "E"])
     ap.add_argument("--disable-thinking", action="store_true")
     ap.add_argument("--repeat", type=int, default=1, help="2 = run twice and measure self-disagreement")
     ap.add_argument("--workers", type=int, default=1)
@@ -246,6 +336,11 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="only the first N gold crops (smoke test)")
     ap.add_argument("--out-dir", default=None)
     a = ap.parse_args()
+    if a.domain_table:
+        print(domain_table(a.summary, a.out_md))
+        return
+    if not a.gold:
+        ap.error("--gold is required (except with --domain-table)")
 
     vid = a.video_id
     snaps, json_dir = [], Path(".")
@@ -263,9 +358,11 @@ def main():
     vid = vid or sorted(gold)[0][0]
     out_dir = Path(a.out_dir) if a.out_dir else None
     if a.predictions:
-        res = run_benchmark(gold, info, vid, predictions=load_predictions(a.predictions),
-                            repeat_predictions=load_predictions(a.predictions_repeat) if a.predictions_repeat else None,
-                            method=a.method_name or "external", out_dir=out_dir)
+        from eval.cascade import parse_rename
+        rn = parse_rename(a.rename)
+        res = run_benchmark(gold, info, vid, predictions=load_predictions(a.predictions, rn, a.dataset),
+                            repeat_predictions=load_predictions(a.predictions_repeat, rn, a.dataset) if a.predictions_repeat else None,
+                            method=a.method_name or "external", out_dir=out_dir, dataset=a.dataset)
     else:
         if not a.snapshots and not a.crops_index:
             raise SystemExit("need --snapshots (to cut crops) or --crops-index")
@@ -276,8 +373,8 @@ def main():
             print(f"WARN: {len(missing)} gold crops cannot be cut (frame/box/crop missing); they count as errors")
         d = VlmApiDescriber(a.model, a.api_url, "R1", a.variant, a.disable_thinking)
         res = run_benchmark(gold, info, vid, describer=d, items=items, repeat=a.repeat, workers=a.workers,
-                            out_dir=out_dir, params={"model": a.model, "api_url": a.api_url,
-                                                     "disable_thinking": a.disable_thinking})
+                            out_dir=out_dir, dataset=a.dataset,
+                            params={"model": a.model, "api_url": a.api_url, "disable_thinking": a.disable_thinking})
     print(res["paths"]["md"].read_text(encoding="utf-8"))
     print("files:", ", ".join(str(p) for p in res["paths"].values()))
 

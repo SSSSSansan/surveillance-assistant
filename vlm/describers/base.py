@@ -26,8 +26,10 @@ PREDICT_TYPES = tuple(t for t in TYPES if t not in ("pants_only", "other", "unkn
 
 def make_answer(color=UNKNOWN, color_2=None, type=UNKNOWN, confidence=0.0,
                 description="", method="", mode="crop", prompt_variant="A",
-                **extras) -> dict:
-    """Один ответ в формате общего контракта. Лишние поля уходят в extras."""
+                gender=None, **extras) -> dict:
+    """Один ответ в формате общего контракта. Лишние поля уходят в extras.
+    gender (этап 4): male / female / unknown; ключ "gender" появляется в ответе только если метод его дал,
+    так что ответы прежних методов и промптов не меняются."""
     ans = {
         "color": color,
         "color_2": color_2,
@@ -38,6 +40,8 @@ def make_answer(color=UNKNOWN, color_2=None, type=UNKNOWN, confidence=0.0,
         "mode": mode,
         "prompt_variant": prompt_variant,
     }
+    if gender is not None:
+        ans["gender"] = gender
     if extras:
         ans["extras"] = extras
     return ans
