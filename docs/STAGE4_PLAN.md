@@ -427,6 +427,7 @@ VLM не согласны». Отдельный экран: три ответа 
 | 05.12 | T52 | Сания | Эталон по большинству трёх разметчиков (`eval/consensus.py`), таблица 6.1 с интервалами Уилсона (`eval/score_consensus.py`), исправлен `docs/stage3_vlm_results.md`. По цвету и типу победителя нет: ничья в пределах интервала | `eval/results/consensus/`, `docs/stage3_vlm_results.md` |
 | 05.12 | T54 | Сания | Промпт E (A + гендер male/female/unknown, «воспринимаемый внешний признак»), разбор ответа, `eval/gender_eval.py`. Старые промпты не менялись | `vlm/prompts.py`, `eval/gender_eval.py` |
 | 05.12 | T53, T55, T36 | Сания | Код написан: `vlm/pseudo_labels.py` (проверка утечки train/test), `eval/cascade.py`, `eval/bench_clothing.py --dataset`. 20 тестов `eval/test_stage4_week1.py` проходят; на реальных данных этапа 4 не запускались (нет кропов T57, классификатора, КБТУ) | `eval/test_stage4_week1.py` |
+| 05.12 | T54 | Сания | Прогон E на 303 кропах MEVA-теста сделан на сервере (qwen3.5-4b-awq). Добавлены страница проверки гендера с кропами и слияние в копии разметки (`eval/gender_review.py`, копии в `eval/gold_real_gender/`); сами метки гендера людьми ещё не поставлены | `eval/gender_review.py` |
 | 05.12 | T56 | Сания | Заготовка отчёта недели | `docs/stage4_week1.md` |
 
 ### 10.3 Фактические цифры

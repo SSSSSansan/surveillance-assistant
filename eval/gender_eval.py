@@ -81,6 +81,25 @@ def vlm_part(cons: list, preds_by_name: dict, exclude=frozenset()) -> list:
     return parts
 
 
+ANCHOR_NOTE = ("**Эффект якоря.** Если разметчики проверяли ответы VLM (в копии разметки колонка `gender_hint` = vlm), "
+               "значение по умолчанию в графе gender было предположением VLM, и человек менял только то, что счёл ошибкой. "
+               "Тогда согласие между людьми и accuracy VLM против такого эталона завышены; цифры показывают, как часто люди "
+               "не стали править ответ, а не независимую оценку. Честная проверка: слепая разметка (`gender_hint` = blind) "
+               "хотя бы на части кропов.")
+
+
+def hint_modes(gold_paths) -> dict:
+    """Сколько файлов разметки сделано с подсказкой VLM / вслепую (по колонке gender_hint); нет колонки -> 'нет данных'."""
+    import csv
+    from eval.consensus import expand
+    out = Counter()
+    for pth in expand(gold_paths):
+        with open(pth, encoding="utf-8-sig", newline="") as f:
+            vals = {(r.get("gender_hint") or "").strip() for r in csv.DictReader(f)} - {""}
+        out[", ".join(sorted(vals)) or "нет данных"] += 1
+    return dict(out)
+
+
 def run(gold_paths, pred_globs=(), exclude_file=None, out_md=None) -> str:
     rows = load_rows(gold_paths)
     if not any(r["gender"] for r in rows):
@@ -95,7 +114,9 @@ def run(gold_paths, pred_globs=(), exclude_file=None, out_md=None) -> str:
             if any("gender" in v for v in p.values()):
                 preds[Path(pth).stem] = p
     exclude = load_exclude(exclude_file) if exclude_file else frozenset()
-    md = "\n".join(["# Гендер (воспринимаемый внешний признак)", ""] + agreement_part(rows) + vlm_part(cons, preds, exclude)) + "\n"
+    modes = "; ".join(f"{k}: файлов {v}" for k, v in sorted(hint_modes(gold_paths).items()))
+    md = "\n".join(["# Гендер (воспринимаемый внешний признак)", "", f"Режим разметки (gender_hint): {modes}.", "", ANCHOR_NOTE, ""]
+                    + agreement_part(rows) + vlm_part(cons, preds, exclude)) + "\n"
     if out_md:
         Path(out_md).parent.mkdir(parents=True, exist_ok=True)
         Path(out_md).write_text(md, encoding="utf-8")

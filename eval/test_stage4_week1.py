@@ -333,3 +333,101 @@ def test_load_gold_people_accepts_mask_and_keeps_old_signature(tmp_path):
     assert gold[(VID, "sn_0000", 0)]["color"] == "black" and gold[(VID, "sn_0000", 0)]["gender"] == "male" and info["n_labelers"] == 3
     one, _ = bench_common.load_gold_people(paths[0])
     assert one[(VID, "sn_0000", 0)]["type"] == "jacket"
+
+
+# ---------- проверка гендера с подсказкой VLM (eval/gender_review.py) ----------
+def _gr_fixture(tmp_path):
+    import csv as _csv
+    gold = tmp_path / "gold_real" / "gold_people_ann.csv"
+    gold.parent.mkdir()
+    keys = [("v1", "sn_0000", 0), ("v1", "sn_0000", 1), ("v2", "sn_0000", 0)]
+    with open(gold, "w", encoding="utf-8", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(["video_id", "snapshot_id", "person_idx", "color", "type", "labeler"])
+        for k in keys:
+            w.writerow([*k, "black", "jacket", "Ann"])
+    vlm = {keys[0]: ("sn_0000_p00", "male"), keys[1]: ("sn_0000_p01", "female"), keys[2]: ("sn_0000_p00", "unknown")}
+    return gold, vlm, keys
+
+
+def test_gender_review_roundtrip_and_originals_untouched(tmp_path):
+    import csv as _csv
+    from eval import gender_review as gr
+    gold, vlm, keys = _gr_fixture(tmp_path)
+    before = gold.read_bytes()
+    rows = gr.build_review_rows(gold, vlm, blind=False)
+    assert [r["gender"] for r in rows] == ["male", "female", "unknown"] and all(r["hint"] == "vlm" for r in rows)
+    assert all(r["gender"] == "" and r["hint"] == "blind" for r in gr.build_review_rows(gold, vlm, blind=True))
+    rows[1]["gender"] = "male"  # человек исправил
+    for r in rows:
+        r["checked"] = 1
+    rev = tmp_path / "rev.csv"
+    gr.write_review_csv(rev, rows)
+    out = tmp_path / "gold_real_gender"
+    res = gr.merge(rev, gold, out)
+    assert gold.read_bytes() == before and res["changed"] == 1 and res["backup"] is None
+    got = list(_csv.DictReader(open(out / gold.name, encoding="utf-8")))
+    assert [g["gender"] for g in got] == ["male", "male", "unknown"] and got[0]["type"] == "jacket" and got[0]["gender_hint"] == "vlm"
+    res2 = gr.merge(rev, gold, out)  # повторная запись: резерв старой копии
+    assert res2["backup"] is not None and res2["backup"].exists()
+    # копия читается consensus и считается как отдельный разметчик по имени файла/колонке labeler
+    from eval.consensus import load_rows
+    assert sum(1 for r in load_rows([str(out / gold.name)]) if r["gender"]) == 3
+
+
+def test_gender_review_merge_guards(tmp_path):
+    import pytest
+    from eval import gender_review as gr
+    gold, vlm, keys = _gr_fixture(tmp_path)
+    rows = gr.build_review_rows(gold, vlm, blind=False)
+    rev = tmp_path / "rev.csv"
+    gr.write_review_csv(rev, rows)
+    with pytest.raises(gr.InputError):  # нельзя писать рядом с исходной разметкой
+        gr.merge(rev, gold, gold.parent)
+    rows[0]["gender"] = "woman"
+    gr.write_review_csv(rev, rows)
+    with pytest.raises(gr.InputError):  # недопустимое значение
+        gr.merge(rev, gold, tmp_path / "o1")
+    rows[0]["gender"] = ""
+    gr.write_review_csv(rev, rows)
+    with pytest.raises(gr.InputError):  # пустое значение без --allow-partial
+        gr.merge(rev, gold, tmp_path / "o2")
+    assert gr.merge(rev, gold, tmp_path / "o3", allow_partial=True)["empty"] == 1
+    with pytest.raises(gr.InputError):  # --require-checked: никто ничего не просмотрел
+        rows[0]["gender"] = "male"
+        gr.write_review_csv(rev, rows)
+        gr.merge(rev, gold, tmp_path / "o4", require_checked=True)
+
+
+def test_gender_review_page_paths_relative_and_out_dir_guard(tmp_path):
+    import json as _json
+    import re
+    import pytest
+    from pathlib import Path
+    from eval import gender_review as gr
+    gold, vlm, keys = _gr_fixture(tmp_path)
+    img = tmp_path / "crops" / "a.jpg"
+    img.parent.mkdir()
+    img.write_bytes(b"x")
+    rows = gr.build_review_rows(gold, vlm, blind=False)
+    page = tmp_path / "out" / "p.html"
+    gr.write_html(page, rows, {gr.key_of(r): img for r in rows}, blind=False)
+    data = _json.loads(re.search(r"const D=(\[.*?\]);\n", page.read_text(encoding="utf-8"), re.S).group(1))
+    assert data[0]["src"] == "../crops/a.jpg"  # относительный путь, не абсолютный путь этого компьютера
+    with pytest.raises(gr.InputError):  # внутри репо, но не в data/: страница рядом с кропами людей не должна попасть в git
+        gr.check_out_dir(gr.ROOT / "eval" / "results" / "x", allow_unignored=False)
+    gr.check_out_dir(gr.ROOT / "data" / "gender_review", allow_unignored=False)
+
+
+def test_gender_eval_anchor_note_when_hint_column(tmp_path):
+    from eval import gender_eval as ge
+    from eval import gender_review as gr
+    gold, vlm, keys = _gr_fixture(tmp_path)
+    rows = gr.build_review_rows(gold, vlm, blind=False)
+    for r in rows:
+        r["checked"] = 1
+    rev = tmp_path / "rev.csv"
+    gr.write_review_csv(rev, rows)
+    gr.merge(rev, gold, tmp_path / "g")
+    assert ge.hint_modes([str(tmp_path / "g" / gold.name)]) == {"vlm": 1}
+    assert "якор" in ge.run([str(tmp_path / "g" / gold.name)]).lower()
