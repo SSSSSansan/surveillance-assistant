@@ -431,3 +431,51 @@ def test_gender_eval_anchor_note_when_hint_column(tmp_path):
     gr.merge(rev, gold, tmp_path / "g")
     assert ge.hint_modes([str(tmp_path / "g" / gold.name)]) == {"vlm": 1}
     assert "якор" in ge.run([str(tmp_path / "g" / gold.name)]).lower()
+
+
+# ---------- формат Арай: флаги flag_* и индекс кропов ----------
+def _cls_csv(path, cols, rows):
+    import csv as _csv
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(cols)
+        w.writerows(rows)
+
+
+def test_cascade_flag_alias_and_flags_from_index(tmp_path):
+    import json as _json
+    import pytest
+    from eval import cascade as cs
+    base = ["crop_id", "video_id", "color_pred", "color_conf", "type_pred", "type_conf", "ms_per_crop"]
+    rows = [["sn_0000_p00", "v1", "black", 0.9, "jacket", 0.8, 5], ["sn_0000_p01", "v1", "red", 0.5, "coat", 0.4, 5]]
+    # 1) флаги в CSV под именами flag_* (как в индексе Арай)
+    p1 = tmp_path / "a.csv"
+    _cls_csv(p1, base + ["flag_edge", "flag_overlap", "flag_small"], [r + [0, 1, 0] for r in rows])
+    got = cs.load_classifier(p1)
+    assert got[("v1", "sn_0000", 0)]["flags"] == {"edge": False, "overlap": True, "small": False}
+    # 2) флагов в CSV нет: без индекса понятная ошибка, с индексом флаги берутся из него
+    p2 = tmp_path / "b.csv"
+    _cls_csv(p2, base, rows)
+    with pytest.raises(cs.InputError):
+        cs.load_classifier(p2)
+    idx = tmp_path / "idx.json"
+    idx.write_text(_json.dumps([{"video_id": "v1", "snapshot_id": "sn_0000", "person_idx": 0, "flag_edge": True, "flag_overlap": False, "flag_small": False},
+                                {"video_id": "v1", "snapshot_id": "sn_0000", "person_idx": 1, "flag_edge": False, "flag_overlap": False, "flag_small": True}]))
+    got = cs.load_classifier(p2, flags_index=cs.load_index_flags(str(idx)))
+    assert got[("v1", "sn_0000", 0)]["flags"]["edge"] is True and got[("v1", "sn_0000", 1)]["flags"]["small"] is True
+    # 3) индекс не от тех кропов: ошибка, а не молчаливые False
+    idx2 = tmp_path / "idx2.json"
+    idx2.write_text(_json.dumps([{"video_id": "other", "snapshot_id": "sn_0000", "person_idx": 0, "flag_edge": True}]))
+    with pytest.raises(cs.InputError):
+        cs.load_classifier(p2, flags_index=cs.load_index_flags(str(idx2)))
+
+
+def test_pseudo_labels_copy_arai_flags_and_split():
+    from vlm import pseudo_labels as pl
+    items = [{"crop_id": "sn_0000_p00", "video_id": "v1", "snapshot_id": "sn_0000", "person_idx": 0, "kept": True, "box_h": 100.0,
+              "flag_edge": True, "flag_overlap": False, "flag_small": False, "hard": True, "split": "train", "dataset": "meva"}]
+    a = {("v1", "sn_0000", 0): {"color": "black", "type": "jacket", "status": "ok", "method": "m1"}}
+    b = {("v1", "sn_0000", 0): {"color": "black", "type": "jacket", "status": "ok", "method": "m2"}}
+    res = pl.merge(a, b, items)
+    row = res["agreed"][0]
+    assert row["flag_edge"] is True and row["hard"] is True and row["split"] == "train" and row["dataset"] == "meva"

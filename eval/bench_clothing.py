@@ -323,6 +323,9 @@ def main():
     ap.add_argument("--crops-index", default=None)
     ap.add_argument("--predictions", default=None)
     ap.add_argument("--predictions-repeat", default=None, help="second pass (…_repeat2.jsonl) for the repeatability metric")
+    ap.add_argument("--exclude-file", nargs="*", default=[],
+                    help="eval/gold_real/fewshot_examples.json: кропы-примеры few-shot, их убрать из эталона (как в eval.score_consensus, "
+                         "чтобы числа совпадали с таблицей 6.1)")
     ap.add_argument("--exclude-fewshot", default=None, help="vlm/fewshot.json: drop its source crops from the gold (fair scoring)")
     ap.add_argument("--method-name", default=None, help="with --predictions: name of the method")
     ap.add_argument("--model", default="qwen3-vl-4b")
@@ -351,6 +354,10 @@ def main():
     gold, info = load_gold_people(a.gold, vid, excl)
     if a.exclude_fewshot:
         gold = exclude_fewshot(gold, a.exclude_fewshot)
+    if a.exclude_file:
+        from eval.score_methods import load_exclude
+        _ex = load_exclude(a.exclude_file)
+        gold = {k: v for k, v in gold.items() if k not in _ex}
     if a.limit:
         gold = {k: gold[k] for k in sorted(gold)[:a.limit]}
     if not gold:

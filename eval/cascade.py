@@ -43,6 +43,8 @@ from eval.score_methods import load_exclude, load_preds
 
 REQUIRED = ("crop_id", "video_id", "color_pred", "color_conf", "type_pred", "type_conf", "ms_per_crop")
 FLAG_COLS = {"edge": "flags_edge", "overlap": "flags_overlap", "small": "flags_small"}
+# в индексе кропов Арай (cv/crop_people.py, T58) флаги называются flag_edge / flag_overlap / flag_small
+FLAG_ALIASES = {"flags_edge": "flag_edge", "flags_overlap": "flag_overlap", "flags_small": "flag_small"}
 CROP_RE = re.compile(r"^(sn_\d+)_p(\d+)$")
 
 
@@ -68,15 +70,38 @@ def _f(v, default=None):
         return default
 
 
-def load_classifier(path, rename=None, dataset=None, need_flags=True) -> dict:
+def load_index_flags(paths) -> dict:
+    """Индексы кропов Арай (train_crops_index.json, kbtu_crops_index.json, video*_crops_index.json) -> {ключ: {edge, overlap, small}}.
+    Нужны, если в CSV классификатора флагов нет: флаги T58 лежат в индексе (flag_edge, flag_overlap, flag_small)."""
+    import glob
+    import json
+    out = {}
+    files = [q for pat in ([paths] if isinstance(paths, str) else paths) for q in sorted(glob.glob(pat))]
+    if not files:
+        raise InputError(f"--flags-index: нет файлов по {paths}")
+    for fp in files:
+        data = json.loads(Path(fp).read_text(encoding="utf-8"))
+        for it in (data.get("crops", []) if isinstance(data, dict) else data):
+            if "snapshot_id" not in it or "person_idx" not in it:
+                continue
+            out[(it.get("video_id", ""), it["snapshot_id"], int(it["person_idx"]))] = {
+                k: bool(it.get(c)) for k, c in (("edge", "flag_edge"), ("overlap", "flag_overlap"), ("small", "flag_small"))}
+    return out
+
+
+def load_classifier(path, rename=None, dataset=None, need_flags=True, flags_index=None) -> dict:
     """CSV-контракт -> {(video_id, snapshot_id, person_idx): row}. Понятные ошибки вместо KeyError."""
     rename = rename or {}
     with open(path, newline="", encoding="utf-8-sig") as f:
         rd = csv.DictReader(f)
         cols = rd.fieldnames or []
         pick = lambda ours: rename.get(ours, ours)  # noqa: E731
-        need = list(REQUIRED) + ([FLAG_COLS[k] for k in FLAG_COLS] if need_flags else [])
+        # флаги: свои имена flags_*, запасные имена flag_* (как в индексе Арай); либо берём из индекса (flags_index)
+        fcol = {k: next((c for c in (pick(FLAG_COLS[k]), FLAG_ALIASES[FLAG_COLS[k]]) if c in cols), None) for k in FLAG_COLS}
+        need = list(REQUIRED)
         missing = [c for c in need if pick(c) not in cols and not (c == "crop_id" and "snapshot_id" in cols)]
+        if need_flags and not flags_index:
+            missing += [FLAG_COLS[k] for k in FLAG_COLS if fcol[k] is None]
         if missing:
             raise InputError(f"в {path} нет колонок: {', '.join(pick(c) for c in missing)}. Есть: {', '.join(cols)}. "
                              "Нужное имя можно подсказать через --rename 'наше=чужое' или отключить флаги через --no-flags.")
@@ -96,9 +121,16 @@ def load_classifier(path, rename=None, dataset=None, need_flags=True) -> dict:
             dup += key in out
             out[key] = {"color": g("color_pred"), "color_conf": _f(g("color_conf")), "type": g("type_pred"),
                         "type_conf": _f(g("type_conf")), "ms": _f(g("ms_per_crop")),
-                        "flags": {k: bool(int(_f(g(c), 0) or 0)) for k, c in FLAG_COLS.items()} if need_flags else {}}
+                        "flags": ({k: bool(int(_f(r.get(fcol[k]), 0) or 0)) if fcol[k] else False for k in FLAG_COLS}
+                                  if need_flags else {})}
     if dup:
         raise InputError(f"в {path} {dup} кропов встречаются дважды (по video_id, snapshot_id, person_idx)")
+    if need_flags and flags_index:
+        lost = [k for k in out if k not in flags_index]
+        if lost:
+            raise InputError(f"в индексе флагов нет {len(lost)} кропов из {path} (например {lost[0]}): проверь, тот ли индекс")
+        for k, v in out.items():
+            v["flags"] = {**v["flags"], **flags_index[k]}
     bad = [k for k, v in out.items() if v["color_conf"] is None or v["type_conf"] is None or v["ms"] is None]
     if bad:
         raise InputError(f"в {path} у {len(bad)} кропов нет числа в color_conf / type_conf / ms_per_crop (например {bad[0]})")
@@ -286,7 +318,8 @@ def run(a) -> int:
     bad = [f for f in flags if f not in FLAG_COLS]
     if bad:
         raise InputError(f"--flags: неизвестные {bad}; можно {list(FLAG_COLS)}")
-    cls = load_classifier(a.preds, parse_rename(a.rename), a.dataset, need_flags=bool(flags))
+    fidx = load_index_flags(a.flags_index) if (a.flags_index and flags) else None
+    cls = load_classifier(a.preds, parse_rename(a.rename), a.dataset, need_flags=bool(flags), flags_index=fidx)
     vlm = load_preds(a.vlm_preds)
     gold = load_gold(a.gold, a.dataset, load_exclude(a.exclude_file) if a.exclude_file else frozenset())
     data, info = prepare(cls, vlm, gold)
@@ -330,6 +363,8 @@ def main(argv=None) -> int:
     ap.add_argument("--thresholds", default="0.5,0.7,0.8,0.9,0.95")
     ap.add_argument("--conf-mode", default="min", choices=["min", "color", "type", "mean"])
     ap.add_argument("--flags", default="edge,overlap,small")
+    ap.add_argument("--flags-index", nargs="+", help="индексы кропов Арай (маски можно): флаги flag_edge/overlap/small берутся оттуда, "
+                    "если в CSV классификатора их нет")
     ap.add_argument("--no-flags", action="store_true", help="маршрутизатор только по уверенности (флагов T58 ещё нет)")
     ap.add_argument("--parallel", type=int, default=2, help="сколько запросов VLM шло одновременно при замере sec")
     ap.add_argument("--crops-48h", type=int, default=11500, help="кропов за 48 ч: оценка плана, не замер")

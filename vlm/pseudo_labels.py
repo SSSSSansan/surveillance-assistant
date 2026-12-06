@@ -18,7 +18,7 @@
         [--runs-jsonl runs.jsonl] [--gold-consensus eval/results/consensus/people_consensus.csv]
    Вход: два плоских файла (формат vlm/run_predictions.py: video_id, snapshot_id, person_idx, crop_id, color, type,
    [gender], sec, status, method, prompt_variant, box_h) и индексы кропов Арай (crop_id, video_id, snapshot_id,
-   person_idx, kept, box_h; флаги flags_* копируются, если есть).
+   person_idx, kept, box_h; флаги flags_* и flag_* (T58), hard, split, dataset копируются, если есть).
    Выход в --out-dir:
      pseudo_labels.csv  кропы, где модели согласны по ВСЕМ полям из --agree-on (по умолчанию color,type):
                         crop_id, video_id, snapshot_id, person_idx, box_h, color, type, [gender], model_a, model_b
@@ -168,7 +168,7 @@ def merge(preds_a: dict, preds_b: dict, items: list, agree_on=("color", "type"),
         it, a, b = kept[key], preds_a.get(key), preds_b.get(key)
         base = {"crop_id": it.get("crop_id", ""), "video_id": key[0], "snapshot_id": key[1], "person_idx": key[2],
                 "box_h": it.get("box_h", ""),
-                **{k: it[k] for k in sorted(it) if k.startswith("flags_")}}
+                **{k: it[k] for k in sorted(it) if k.startswith(("flags_", "flag_")) or k in ("hard", "split", "dataset")}}
         va = {f: field_value(a, f) for f in fields}
         vb = {f: field_value(b, f) for f in fields}
         same = {f: (va[f] is not None and va[f] == vb[f]) for f in fields}
@@ -308,7 +308,7 @@ def cmd_merge(a) -> int:
     out = Path(a.out_dir)
     write_rows(out / "pseudo_labels.csv", res["agreed"], header=(
         ["crop_id", "video_id", "snapshot_id", "person_idx", "box_h"]
-        + sorted({k for r in res["agreed"] for k in r if k.startswith("flags_")}) + list(res["stats"]["fields"])
+        + sorted({k for r in res["agreed"] for k in r if k.startswith(("flags_", "flag_")) or k in ("hard", "split", "dataset")}) + list(res["stats"]["fields"])
         + [f"{f}_agreed" for f in res["stats"]["fields"]] + ["model_a", "model_b"]))
     write_rows(out / "review_queue.csv", res["review"])
     (out / "pseudo_stats.md").write_text(md, encoding="utf-8")
