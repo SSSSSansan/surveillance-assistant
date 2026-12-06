@@ -479,3 +479,115 @@ def test_pseudo_labels_copy_arai_flags_and_split():
     res = pl.merge(a, b, items)
     row = res["agreed"][0]
     assert row["flag_edge"] is True and row["hard"] is True and row["split"] == "train" and row["dataset"] == "meva"
+
+
+# ---------- vlm/run_predictions.py: индекс train_v2 (много видео, относительный full_path) ----------
+def _load_rp(name, path):
+    import importlib.util
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "vlm"))
+    sp = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return m
+
+
+def test_run_predictions_many_video_index_any_cwd(tmp_path, monkeypatch):
+    import json as _json
+    from pathlib import Path
+    rp = _load_rp("rp_new", Path(__file__).resolve().parent.parent / "vlm" / "run_predictions.py")
+    repo = tmp_path / "repo"
+    entries = []
+    for v in ("vidA", "vidB"):  # crop_id повторяются между видео
+        d = repo / "data" / "train_v2" / v / "crops" / "full"
+        d.mkdir(parents=True)
+        (d / "sn_0000_p00.jpg").write_bytes(v.encode())
+        entries.append({"video_id": v, "snapshot_id": "sn_0000", "person_idx": 0, "crop_id": "sn_0000_p00", "kept": True, "box_h": 100.0,
+                        "box": [0, 0, 10, 100], "full_path": f"data/train_v2/{v}/crops/full/sn_0000_p00.jpg"})
+    idx = repo / "data" / "train_v2" / "train_crops_index.json"
+    idx.write_text(_json.dumps(entries))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)  # не корень репо
+    got = rp.load_crops_index([str(idx)], None)
+    assert len(got) == 2  # ключ включает video_id: повторяющийся crop_id не затирается
+    files = {c["video_id"]: rp.find_crop(c) for c in got}
+    assert files["vidA"].read_bytes() == b"vidA" and files["vidB"].read_bytes() == b"vidB"
+
+
+def test_run_predictions_stage3_indexes_unchanged():
+    """Старый и новый find_crop дают те же файлы на индексах этапа 3 (arai_data/video*): без регресса."""
+    import glob
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    files = sorted(glob.glob(str(root / "arai_data" / "video*" / "video*_crops_index.json")))
+    if not files:
+        return  # кропов нет на этом компьютере: нечего сравнивать
+    old_src = subprocess.run(["git", "show", "HEAD:vlm/run_predictions.py"], cwd=root, capture_output=True, text=True).stdout
+    if "cands += [anc / fp" in old_src or not old_src:
+        return  # HEAD уже содержит правку: сравнивать не с чем
+    old_p = root / "eval" / "_old_run_predictions_tmp.py"
+    old_p.write_text(old_src, encoding="utf-8")
+    try:
+        old = _load_rp("rp_old", old_p)
+        new = _load_rp("rp_new2", root / "vlm" / "run_predictions.py")
+        for f in files:
+            for a, b in zip(old.load_crops_index([f], None), new.load_crops_index([f], None)):
+                pa, pb = old.find_crop(a), new.find_crop(b)
+                assert (str(pa) == str(pb)) or pa is None, f"{f}: {a['crop_id']} {pa} != {pb}"
+    finally:
+        old_p.unlink()
+
+
+def test_run_predictions_flat_row_has_video_id_and_crop_id():
+    from pathlib import Path
+    rp = _load_rp("rp_new3", Path(__file__).resolve().parent.parent / "vlm" / "run_predictions.py")
+    r = {"video_id": "v", "snapshot_id": "sn_0001", "person_idx": 2, "crop_id": "sn_0001_p02", "box": [0, 0, 1, 1], "box_h": 5,
+         "record": {"color": "black", "type": "jacket", "method": "m", "mode": "crop", "prompt_variant": "A"}, "seconds": 1.0, "status": "ok"}
+    row = rp.flat_row(r, "m", "A")
+    assert row["video_id"] == "v" and row["crop_id"] == "sn_0001_p02" and row["person_idx"] == 2
+
+
+# ---------- vlm/pseudo_labels.py fields: согласие по каждому полю ----------
+def _flat(method, **kw):
+    return {"status": "ok", "method": method, **kw}
+
+
+def test_pseudo_fields_agreement_and_review_queue():
+    from vlm import pseudo_labels as pl
+    k1, k2, k3 = ("v1", "sn_0000", 0), ("v1", "sn_0000", 1), ("v2", "sn_0000", 0)  # sn_0000 повторяется между видео
+    items = [{"crop_id": "sn_0000_p00", "video_id": "v1", "snapshot_id": "sn_0000", "person_idx": 0, "kept": True, "box_h": 100, "hard": True,
+              "split": "train", "flag_edge": True},
+             {"crop_id": "sn_0000_p01", "video_id": "v1", "snapshot_id": "sn_0000", "person_idx": 1, "kept": True, "box_h": 100, "split": "train"},
+             {"crop_id": "sn_0000_p00", "video_id": "v2", "snapshot_id": "sn_0000", "person_idx": 0, "kept": True, "box_h": 100, "split": "val"},
+             {"crop_id": "sn_0000_p09", "video_id": "v2", "snapshot_id": "sn_0000", "person_idx": 9, "kept": False}]
+    a = {k1: _flat("A", color="black", type="jacket", gender="male"), k2: _flat("A", color="red", type="coat", gender="unknown"),
+         k3: _flat("A", color="unknown", type="jacket", gender="female")}
+    b = {k1: _flat("B", color="black", type="coat", gender="male"), k2: _flat("B", color="red", type="coat", gender="unknown"),
+         k3: _flat("B", color="unknown", type="jacket", gender="male")}
+    res = pl.merge_fields(items, a, b, a, b)
+    r = {(x["video_id"], x["person_idx"]): x for x in res["rows"]}
+    assert len(res["rows"]) == 3  # kept=false не берётся
+    assert r[("v1", 0)]["color"] == "black" and r[("v1", 0)]["type"] == "" and r[("v1", 0)]["gender"] == "male" and r[("v1", 0)]["hard"] == 1
+    assert r[("v1", 0)]["flag_edge"] == 1 and r[("v1", 0)]["split"] == "train"
+    assert r[("v1", 1)]["gender"] == "unknown" and r[("v1", 1)]["gender_agreed"] == 1  # unknown по гендеру — класс
+    assert r[("v2", 0)]["color_agreed"] == 0 and r[("v2", 0)]["type"] == "jacket" and r[("v2", 0)]["gender_agreed"] == 0
+    assert [(q["video_id"], q["person_idx"]) for q in res["review"]][0] == ("v2", 0)  # больше всего расхождений: первым
+    assert len(res["review"]) == 2 and r[("v1", 1)]["all_agreed"] == 1
+
+
+def test_pseudo_fields_test_quality_counts_only_agreed():
+    from vlm import pseudo_labels as pl
+    k1, k2, k3 = ("v", "sn_0", 0), ("v", "sn_0", 1), ("v", "sn_0", 2)
+    gold = {k: {"color_final": c, "type_final": t, "gender_final": g} for k, (c, t, g) in
+            {k1: ("black", "jacket", "male"), k2: ("red", "coat", "female"), k3: ("blue", "shirt", "male")}.items()}
+    a = {k1: _flat("A", color="black", type="jacket", gender="male"), k2: _flat("A", color="red", type="jacket", gender="male"),
+         k3: _flat("A", color="blue", type="shirt", gender="male")}
+    b = {k1: _flat("B", color="black", type="jacket", gender="male"), k2: _flat("B", color="red", type="jacket", gender="female"),
+         k3: _flat("B", color="gray", type="shirt", gender="male")}
+    q = {x["field"]: x for x in pl.test_quality(gold, a, b, a, b)}
+    assert (q["color"]["n_agreed"], q["color"]["k_correct"]) == (2, 2)
+    assert (q["type"]["n_agreed"], q["type"]["k_correct"]) == (3, 2)  # согласны на jacket у k2, но эталон coat
+    assert (q["gender"]["n_agreed"], q["gender"]["k_correct"]) == (2, 2)

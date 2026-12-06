@@ -316,6 +316,196 @@ def cmd_merge(a) -> int:
     return 0
 
 
+# ------------------------------------------- согласие по каждому полю отдельно (train_v2: A для цвета и типа, E для гендера) ---
+FLAG_KEYS = ("flag_edge", "flag_overlap", "flag_small")
+
+
+def agree_one(a, b, field, keep_unknown=False):
+    """-> (значение или None, причина). Согласие = обе модели ok, значения равны. unknown у обеих по цвету и типу не учит
+    (нечему), по гендеру unknown — настоящий класс («по кропу не определить»)."""
+    va, vb = field_value(a, field), field_value(b, field)
+    if va is None or vb is None:
+        return None, f"{field}: нет ответа ({'A' if va is None else 'B'})"
+    if va != vb:
+        return None, f"{field}: {va} vs {vb}"
+    if va == "unknown" and field != "gender" and not keep_unknown:
+        return None, f"{field}: оба unknown"
+    return va, ""
+
+
+def merge_fields(items, ct_a, ct_b, g_a, g_b, split_of=None, keep_unknown=False) -> dict:
+    """Все kept-кропы -> строка с итоговыми метками по полям и флагами согласия + очередь ручной проверки.
+    split_of: {video_id: split}, если в индексе нет поля split."""
+    kept = {crop_key(it): it for it in items if it.get("kept") is not False and it.get("video_id")}
+    rows, review = [], []
+    for key in sorted(kept):
+        it = kept[key]
+        sp = it.get("split") or (split_of or {}).get(key[0], "")
+        row = {"video_id": key[0], "crop_id": it.get("crop_id", ""), "snapshot_id": key[1], "person_idx": key[2],
+               "split": sp, "dataset": it.get("dataset", ""), "box_h": it.get("box_h", ""), "hard": int(bool(it.get("hard"))),
+               **{k: int(bool(it.get(k))) for k in FLAG_KEYS}}
+        reasons = []
+        for fld, (xa, xb) in (("color", (ct_a.get(key), ct_b.get(key))), ("type", (ct_a.get(key), ct_b.get(key))),
+                              ("gender", (g_a.get(key), g_b.get(key)))):
+            v, why = agree_one(xa, xb, fld, keep_unknown)
+            row[fld] = v or ""
+            row[f"{fld}_agreed"] = int(v is not None)
+            row[f"{fld}_a"] = field_value(xa, fld) or ""
+            row[f"{fld}_b"] = field_value(xb, fld) or ""
+            if why:
+                reasons.append(why)
+        row["all_agreed"] = int(all(row[f"{f}_agreed"] for f in FIELDS_ALL))
+        rows.append(row)
+        if reasons:
+            review.append({**{k: row[k] for k in ("video_id", "crop_id", "snapshot_id", "person_idx", "split", "hard", *FLAG_KEYS)},
+                           **{f"{f}_{m}": row[f"{f}_{m}"] for f in FIELDS_ALL for m in ("a", "b")},
+                           "n_disagree": sum(1 for f in FIELDS_ALL if not row[f"{f}_agreed"]), "reason": "; ".join(reasons)})
+    review.sort(key=lambda r: (-r["n_disagree"], r["video_id"], r["snapshot_id"], r["person_idx"]))
+    return {"rows": rows, "review": review}
+
+
+def share_table(rows) -> list:
+    """Доля согласных кропов по полям: в целом, по split и среди hard / не hard."""
+    groups = [("всего", lambda r: True), ("train", lambda r: r["split"] == "train"), ("val", lambda r: r["split"] == "val"),
+              ("hard", lambda r: r["hard"] == 1), ("не hard", lambda r: r["hard"] == 0)]
+    out = []
+    for name, f in groups:
+        sub = [r for r in rows if f(r)]
+        n = len(sub)
+        out.append([name, n] + [f"{sum(r[f'{fl}_agreed'] for r in sub)} ({100 * sum(r[f'{fl}_agreed'] for r in sub) / n:.1f} %)" if n else "n/a"
+                                for fl in FIELDS_ALL] + [f"{sum(r['all_agreed'] for r in sub)} ({100 * sum(r['all_agreed'] for r in sub) / n:.1f} %)" if n else "n/a"])
+    return out
+
+
+def class_dist(rows, field) -> list:
+    c = Counter(r[field] for r in rows if r[f"{field}_agreed"])
+    n = sum(c.values())
+    return [[k, v, f"{100 * v / n:.1f} %"] for k, v in c.most_common()] if n else []
+
+
+def load_test_gold(consensus_csv, exclude=frozenset(), skip_visible=("не видно", "not_visible")) -> dict:
+    gold = {}
+    with open(consensus_csv, newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            key = (r["video_id"], r["snapshot_id"], int(r["person_idx"]))
+            if key in exclude or r.get("visible_final") in skip_visible:
+                continue
+            gold[key] = r
+    return gold
+
+
+def test_quality(gold, ct_a, ct_b, g_a, g_b, keep_unknown=False) -> list:
+    """На эталоне MEVA-теста: точность согласных меток двух моделей. -> строки по полю."""
+    from eval.metrics import wilson_interval
+    out = []
+    for fld, (xa, xb) in (("color", (ct_a, ct_b)), ("type", (ct_a, ct_b)), ("gender", (g_a, g_b))):
+        rows = [(k, g[f"{fld}_final"]) for k, g in sorted(gold.items()) if g.get(f"{fld}_final")]
+        agreed = []
+        for k, gv in rows:
+            v, _ = agree_one(xa.get(k), xb.get(k), fld, keep_unknown)
+            if v is not None:
+                agreed.append((k, v, gv))
+        n, ka = len(rows), sum(1 for _, v, gv in agreed if v == gv)
+        lo, hi = wilson_interval(ka, len(agreed)) if agreed else (float("nan"),) * 2
+        base = {}
+        for nm, x in (("A", xa), ("B", xb)):
+            k_ok = sum(1 for k, gv in rows if field_value(x.get(k), fld) == gv)
+            base[nm] = k_ok / n if n else float("nan")
+        per_class = Counter()
+        tot_class = Counter()
+        for _, v, gv in agreed:
+            tot_class[v] += 1
+            per_class[v] += (v == gv)
+        out.append({"field": fld, "n_gold": n, "n_agreed": len(agreed), "k_correct": ka, "lo": lo, "hi": hi,
+                    "acc_a": base["A"], "acc_b": base["B"], "per_class": {c: (per_class[c], tot_class[c]) for c in tot_class}})
+    return out
+
+
+def runs_table(runs_jsonl) -> list:
+    """runs.jsonl -> [[метод, промпт, видео, длительность с]] по каждому прогону (run_id)."""
+    runs = {}
+    for line in open(runs_jsonl, encoding="utf-8"):
+        if line.strip():
+            r = json.loads(line)
+            if r.get("mode") == "crop":
+                d = runs.setdefault(r["run_id"], {"method": r["method"], "variant": r["prompt_variant"], "videos": 0,
+                                                  "sec": r.get("duration_sec"), "started": r.get("started_at") or ""})
+                d["videos"] += 1
+    return sorted(runs.values(), key=lambda d: d["started"])
+
+
+def fields_md(res, qual, runs, meta) -> str:
+    from eval.bench_common import md_table
+    rows = res["rows"]
+    parts = ["# Псевдо-метки train_v2: согласие двух VLM по каждому полю", "",
+             f"Кропов (kept): {len(rows)}. Цвет и тип: {meta['ct_a']} и {meta['ct_b']} (промпт A); гендер: {meta['g_a']} и {meta['g_b']} (промпт E).",
+             "Согласие = обе модели ответили ok и значения равны. unknown у обеих по цвету и типу не считается согласием (нечему учить); "
+             "по гендеру unknown — класс «по кропу не определить», он считается согласием.", "",
+             "## Доля согласных кропов", "",
+             md_table(["группа", "кропов", "цвет", "тип", "гендер", "все три"], share_table(rows)), ""]
+    for fld in FIELDS_ALL:
+        dist = class_dist(rows, fld)
+        parts += [f"## Классы согласных меток: {fld}", "", md_table(["класс", "кропов", "доля"], dist), ""]
+    parts += ["## Качество согласных меток на MEVA-тесте (303 кропа, эталон = большинство трёх разметчиков)", ""]
+    if qual:
+        parts += [md_table(["поле", "в эталоне", "согласны", "доля согласных", "верно из согласных", "accuracy согласных [95 % интервал]",
+                            "accuracy модели A на всём эталоне", "модели B"],
+                           [[q["field"], q["n_gold"], q["n_agreed"], f"{100 * q['n_agreed'] / q['n_gold']:.1f} %" if q["n_gold"] else "n/a",
+                             q["k_correct"], f"{100 * q['k_correct'] / q['n_agreed']:.1f} % [{100 * q['lo']:.1f}; {100 * q['hi']:.1f}]" if q["n_agreed"] else "n/a",
+                             f"{100 * q['acc_a']:.1f} %", f"{100 * q['acc_b']:.1f} %"] for q in qual]), ""]
+        for q in qual:
+            parts += [f"Верность по классам согласных меток ({q['field']}): " + ", ".join(
+                f"{c} {k}/{n}" for c, (k, n) in sorted(q["per_class"].items(), key=lambda x: -x[1][1])) + ".", ""]
+        parts += ["Ограничения: оценка на 2 видео MEVA-теста (две даты, одна камера); train_v2 другие даты, перенос не гарантирован. Эталон гендера размечен "
+                  "с подсказкой VLM (эффект якоря): точность гендера завышена. Эталон типа сам шумный (каппы пар 0.56–0.62).", ""]
+    else:
+        parts += ["Оценка на тесте не запрашивалась.", ""]
+    parts += ["## Время прогонов (runs.jsonl)", "", md_table(["метод", "промпт", "видео", "длительность, с"],
+                                                          [[d["method"], d["variant"], d["videos"], d["sec"]] for d in runs]), ""]
+    return "\n".join(parts) + "\n"
+
+
+def cmd_fields(a) -> int:
+    items = read_index(a.crops_index)
+    test = test_video_ids(a.gold, a.test_videos, a.kbtu_test_index)
+    splits = read_splits(a.splits) if a.splits else None
+    chk = check(items, test, splits)
+    for w in chk["warnings"]:
+        print("WARN:", w)
+    if chk["errors"]:
+        for e in chk["errors"]:
+            print("ОШИБКА:", e)
+        print("ИТОГ: НЕЛЬЗЯ писать псевдо-метки: исправь ошибки выше")
+        return 1
+    split_of = {v: sp for sp, vs in (splits or {}).items() for v in vs}
+    ct_a, ct_b, g_a, g_b = (read_flat(x) for x in (a.ct_a, a.ct_b, a.g_a, a.g_b))
+    res = merge_fields(items, ct_a, ct_b, g_a, g_b, split_of, a.keep_unknown)
+    qual = []
+    if a.test_consensus:
+        ex = set()
+        for fx in a.exclude_file or []:
+            from eval.score_methods import load_exclude
+            ex |= set(load_exclude([fx]))
+        gold = load_test_gold(a.test_consensus, ex)
+        tp = [read_flat(x) for x in (a.test_ct_a, a.test_ct_b, a.test_g_a, a.test_g_b)]
+        qual = test_quality(gold, *tp, keep_unknown=a.keep_unknown)
+    name = lambda d: (next(iter(d.values()), {}) or {}).get("method", "?")  # noqa: E731
+    md = fields_md(res, qual, runs_table(a.runs_jsonl) if a.runs_jsonl else [],
+                   {"ct_a": name(ct_a), "ct_b": name(ct_b), "g_a": name(g_a), "g_b": name(g_b)})
+    print(md)
+    if a.dry_run:
+        print("--dry-run: файлы не записаны")
+        return 0
+    out = Path(a.out_dir)
+    hdr = (["video_id", "crop_id", "snapshot_id", "person_idx", "split", "dataset", "box_h", "hard", *FLAG_KEYS, "color", "type", "gender",
+            "color_agreed", "type_agreed", "gender_agreed", "all_agreed"] + [f"{f}_{m}" for f in FIELDS_ALL for m in ("a", "b")])
+    write_rows(out / "pseudo_labels_train.csv", res["rows"], header=hdr)
+    write_rows(out / "review_queue.csv", res["review"])
+    (out / "pseudo_stats.md").write_text(md, encoding="utf-8")
+    print(f"записано: {out}/pseudo_labels_train.csv ({len(res['rows'])}), review_queue.csv ({len(res['review'])}), pseudo_stats.md")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -338,8 +528,25 @@ def main(argv=None) -> int:
             p.add_argument("--dry-run", action="store_true", help="посчитать и показать, ничего не записывать")
             p.add_argument("--allow-test-videos", action="store_true",
                            help="только вместе с --dry-run: проверка кода на кропах MEVA-теста")
+    pf = sub.add_parser("fields", help="согласие по каждому полю: цвет и тип по промпту A, гендер по промпту E")
+    pf.add_argument("--crops-index", nargs="+", required=True)
+    pf.add_argument("--splits")
+    pf.add_argument("--gold", default="eval/gold_real/gold_people_*.csv")
+    pf.add_argument("--test-videos", nargs="*", default=[])
+    pf.add_argument("--kbtu-test-index", nargs="*", default=None)
+    pf.add_argument("--ct-a", required=True, help="V2, промпт A, train")
+    pf.add_argument("--ct-b", required=True, help="V3, промпт A, train")
+    pf.add_argument("--g-a", required=True, help="V2, промпт E, train")
+    pf.add_argument("--g-b", required=True, help="V3, промпт E, train")
+    pf.add_argument("--test-ct-a"), pf.add_argument("--test-ct-b"), pf.add_argument("--test-g-a"), pf.add_argument("--test-g-b")
+    pf.add_argument("--test-consensus", help="people_consensus.csv с gender_final (eval.consensus на eval/gold_real_gender)")
+    pf.add_argument("--exclude-file", nargs="*", default=[])
+    pf.add_argument("--runs-jsonl")
+    pf.add_argument("--keep-unknown", action="store_true")
+    pf.add_argument("--out-dir", default="data/pseudo_labels/train_v2", help="локальная папка под .gitignore (data/*)")
+    pf.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
-    return {"check": cmd_check, "merge": cmd_merge}[a.cmd](a)
+    return {"check": cmd_check, "merge": cmd_merge, "fields": cmd_fields}[a.cmd](a)
 
 
 if __name__ == "__main__":

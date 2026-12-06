@@ -10,7 +10,8 @@ Needs only the files in vlm/ (no eval/), the standard library and OpenCV or Pill
 
 Index mode (Arai's cv/crop_people.py output; one crops_index.json / frames_index.json per video):
   crops  --crops-index v1/crops_index.json v2/crops_index.json [--crops-root v1 v2]
-         only kept=true; the ready crop <crops-root>/full/<crop_id>.jpg is sent (no new cropping).
+         only kept=true; the ready crop <crops-root>/full/<crop_id>.jpg is sent (no new cropping); an index of many videos
+         (data/train_v2/train_crops_index.json) is found through its relative full_path (from the repo root or any parent of the index).
          the file is <crops-root>/full/<crop_id>.jpg or <crops-root>/<crop_id>.jpg (Arai's video1/ layout).
          --crops-root defaults to the folder of each index; if given, one per index (same order).
          snapshot_id and crop_id repeat in every video: the key is always (video_id, snapshot_id, person_idx).
@@ -166,6 +167,11 @@ def find_crop(c):
     if c.get("full_path"):
         fp = Path(str(c["full_path"]).replace("\\", "/"))
         cands += [fp, root / "full" / fp.name]
+        if not fp.is_absolute():
+            # full_path is relative to the repository root (data/train_v2/<video_id>/crops/full/<crop_id>.jpg): also try it
+            # from every parent of the index folder, so the run does not depend on the current directory. Added LAST:
+            # the old candidates keep their priority (stage 3 indexes find the same files as before).
+            cands += [anc / fp for anc in Path(c["_root"]).resolve().parents]
     return next((p for p in cands if p.is_file()), None)
 
 
