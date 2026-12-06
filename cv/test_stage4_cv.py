@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -21,6 +23,11 @@ from cv.dedup_crops import apply_dedup, find_near_duplicates  # noqa: E402
 from cv.kbtu_inventory import clock_offset, name_start  # noqa: E402
 
 VID = "2018-03-01.10-00-00.10-05-00.school.G421.r13"
+ENV = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}  # Windows: консоль cp1251, а мы печатаем кириллицу
+
+
+def _sub(cmd):
+    return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", env=ENV)
 
 
 def crop(i, snap, t, box, kept=True, reason=None, vid=VID):
@@ -192,23 +199,19 @@ def test_merge_index_replaces_same_video(tmp_path):
 
 
 def test_manual_offset_with_uncertainty(tmp_path):
-    import subprocess
     out = tmp_path / "off.json"
-    r = subprocess.run([sys.executable, "-m", "cv.kbtu_inventory", "offset", "--manual", "-30", "--uncertainty", "30", "--write", str(out)],
-                       cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    r = _sub([sys.executable, "-m", "cv.kbtu_inventory", "offset", "--manual", "-30", "--uncertainty", "30", "--write", str(out)])
     assert r.returncode == 0, r.stderr
     rec = json.loads(out.read_text(encoding="utf-8"))
     assert rec["offset_sec"] == -30 and rec["uncertainty_sec"] == 30 and rec["manual"] is True
-    r2 = subprocess.run([sys.executable, "-m", "cv.kbtu_inventory", "offset"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    r2 = _sub([sys.executable, "-m", "cv.kbtu_inventory", "offset"])
     assert r2.returncode != 0  # без пары и без --manual: понятная ошибка, а не молчаливый ноль
 
 
 def test_check_split_fails_on_missing_index(tmp_path):
-    import subprocess
     sp = tmp_path / "split.json"
     sp.write_text(json.dumps({"train": ["2018-03-01.a"], "val": [], "test": ["2018-03-15.b"]}), encoding="utf-8")
-    r = subprocess.run([sys.executable, "-m", "cv.check_split", "--split", str(sp), "--test-index", str(tmp_path / "нет_такого.json")],
-                       cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    r = _sub([sys.executable, "-m", "cv.check_split", "--split", str(sp), "--test-index", str(tmp_path / "нет_такого.json")])
     assert r.returncode == 1 and "файл не найден" in r.stdout
 
 
@@ -252,3 +255,20 @@ def test_interval_is_recorded(tmp_path):
     finalize([tmp_path / vid], tmp_path, ["2018-03-15.x"])
     assert json.loads((tmp_path / "split.json").read_text(encoding="utf-8"))["params"]["interval_sec"] == [15.0]
     assert "интервал срезов: 15.0 с" in (tmp_path / "report.md").read_text(encoding="utf-8")
+
+
+def test_resplit_keeps_selection_journal(tmp_path):
+    from cv.build_train_set import extract_journal, finalize
+    old = ("# Отчёт\n\nКлипов: 27 (train 14, val 13)\n## Журнал отбора кандидатов\n\n| клип | людей | результат |\n|---|---|---|\n"
+           "| x.avi | 0.4 | отброшен (< 2.0) |\n\n\n**Итого кропов после дедупликации: 1637**\n")
+    j = extract_journal(old)
+    assert j.startswith("## Журнал отбора кандидатов") and "x.avi" in j and "Итого" not in j and "train 14" not in j
+    assert extract_journal("нет такого раздела") is None
+    vid = "2018-03-01.10-00-00.10-05-00.school.G421.r13"
+    (tmp_path / vid / "crops").mkdir(parents=True)
+    it = [crop(0, "s0", 0, [10, 10, 60, 200], vid=vid)]
+    it[0]["hard"] = False
+    (tmp_path / vid / "crops" / "crops_index.json").write_text(json.dumps(it), encoding="utf-8")
+    finalize([tmp_path / vid], tmp_path, ["2018-03-15.x"], journal_md=j)
+    rep = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "x.avi" in rep and "train 14" not in rep  # журнал сохранён, а старые числа train/val не перенесены

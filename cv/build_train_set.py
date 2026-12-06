@@ -170,6 +170,15 @@ def make_split(video_ids, val_frac=0.2, seed=0, weights=None):
     return sorted(train), sorted(val), mode
 
 
+def extract_journal(text):
+    """Раздел '## Журнал отбора кандидатов' из текста report.md (до строки 'Итого'), либо None."""
+    i = text.find("## Журнал отбора кандидатов")
+    if i < 0:
+        return None
+    j = text.find("**Итого кропов", i)
+    return text[i:j if j > 0 else None].rstrip() + "\n"
+
+
 def clip_interval(items):
     """Интервал срезов клипа в секундах: медиана разностей времён различных срезов (None, если срез один)."""
     ts = sorted({round(float(c["t"]), 3) for c in items})
@@ -178,7 +187,7 @@ def clip_interval(items):
 
 
 def finalize(clip_dirs, out, test_videos, val_frac=0.2, seed=0, allow_same_date=False, dedup=True, tried=None,
-             dedup_params=None):
+             dedup_params=None, journal_md=None):
     """Склеить обработанные клипы: дедупликация, split, проверка утечки, файлы. -> (problems, stats)."""
     out = Path(out)
     crops, per_clip = [], []
@@ -232,6 +241,8 @@ def finalize(clip_dirs, out, test_videos, val_frac=0.2, seed=0, allow_same_date=
         lines += [f"**ВНИМАНИЕ: val делит даты с train ({', '.join(shared)}).** Дат меньше трёх, поэтому делили по клипам. Test от этого "
                   f"не страдает (его проверка отдельная), но val оптимистичен: выбор эпохи и калибровка по нему могут быть завышены. "
                   f"Лечится только числом дат (больше клипов с других дней).", ""]
+    if not tried and journal_md:  # --resplit: журнал отбора тот же, что был в прошлом запуске (отбор клипов не менялся)
+        lines += [journal_md.rstrip(), ""]
     if tried:
         lines += ["## Журнал отбора кандидатов", "", "| клип | людей на срез (среднее) | результат |", "|---|---|---|"]
         lines += [f"| {t['clip']} | {t['people_mean']:.1f} | {t['status']} |" for t in tried]
@@ -279,10 +290,17 @@ def main():
         miss = [str(d) for d in dirs if not (d / "crops" / "crops_index.json").exists()]
         if miss:
             raise SystemExit(f"нет папок клипов: {miss[:3]}")
-        if (out / "report.md").exists():
-            (out / "report_before_resplit.md").write_text((out / "report.md").read_text(encoding="utf-8"), encoding="utf-8")
+        rep, bak = out / "report.md", out / "report_before_resplit.md"
+        journal = None
+        for src in (rep, bak):  # журнал отбора берём из текущего отчёта, а если его там уже нет, из копии до первой пересборки
+            if src.exists():
+                journal = extract_journal(src.read_text(encoding="utf-8"))
+                if journal:
+                    break
+        if rep.exists() and not bak.exists():  # копию делаем один раз: повторная пересборка не должна затирать журнал
+            bak.write_text(rep.read_text(encoding="utf-8"), encoding="utf-8")
         problems, st = finalize(dirs, out, a.test_videos, a.val_frac, a.seed, a.allow_same_date,
-                                dedup_params=dict(iou_thr=a.dedup_iou, hist_thr=a.dedup_hist, max_dt=a.dedup_dt))
+                                dedup_params=dict(iou_thr=a.dedup_iou, hist_thr=a.dedup_hist, max_dt=a.dedup_dt), journal_md=journal)
         print(f"пересобрано: клипов {st['clips']}, кропов train {st['train_crops']}, val {st['val_crops']}, разбиение {st['mode']}")
         print("отчёт:", out / "report.md", "(журнал отбора старого запуска: report_before_resplit.md)")
         sys.exit(1 if problems else 0)
