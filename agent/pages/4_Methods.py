@@ -1,6 +1,7 @@
 """Streamlit page «Methods» (T26): which method answers best, and which one the chat uses now.
 Run from the project root: py -m streamlit run agent/app.py  (the page appears in the top menu).
 Numbers are computed from the gold labels and the benchmark files in the repository (agent/quality_helpers.py)."""
+import os
 import sys
 from pathlib import Path
 
@@ -46,3 +47,17 @@ if agree:
     st.markdown('<div class="rtitle">Labeler agreement</div>', unsafe_allow_html=True)
     st.dataframe([{"Pair": x["pair"], "Field": x["field"], "Objects": x["n"], "Agree": f"{x['agree']:.1%}",
                    "Cohen's kappa": f"{x['kappa']:.3f}"} for x in agree], hide_index=True, width="stretch")
+
+models = []
+if os.environ.get("DATABASE_URL"):                  # trained models live in the database (table `models`)
+    try:
+        from agent import tools  # noqa: E402
+        from database import stage4_loader  # noqa: E402
+        _conn = tools._connect()
+        try:
+            models = stage4_loader.list_models(_conn)
+        finally:
+            _conn.close()
+    except Exception as e:  # noqa: BLE001  (no database, no table, no driver)
+        st.caption(f"Trained models could not be read from the database ({type(e).__name__}).")
+qv.render_models(st, models)

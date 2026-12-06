@@ -1,4 +1,4 @@
-"""T10: загрузчик events.json в Postgres (проверялся только на SQLite).
+"""T10: загрузчик events.json в Postgres (проверен на SQLite и на PostgreSQL 16: 05.12.2026, cv, vlm A и B на чистой базе).
 
 Два вида файлов:
   * CV-файл (Арай):    load_cv_file   -> videos + events      (VLM-поля из файла игнорируются)

@@ -1,5 +1,5 @@
 """Этап 2: загрузчик snapshots.json (срезы каждые N секунд) в таблицы snapshots и snapshot_people.
-Проверялся только на SQLite; на PostgreSQL не запускался.
+Проверен на SQLite и на PostgreSQL 16 (05.12.2026, seed_snapshots.json на чистой базе).
 
 Файл приходит в два приёма, и оба грузятся одной командой:
   * Арай:  кадры + people_count, БЕЗ ключа "people"  -> videos + snapshots
