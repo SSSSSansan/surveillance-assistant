@@ -591,3 +591,86 @@ def test_pseudo_fields_test_quality_counts_only_agreed():
     assert (q["color"]["n_agreed"], q["color"]["k_correct"]) == (2, 2)
     assert (q["type"]["n_agreed"], q["type"]["k_correct"]) == (3, 2)  # согласны на jacket у k2, но эталон coat
     assert (q["gender"]["n_agreed"], q["gender"]["k_correct"]) == (2, 2)
+
+
+# ---- eval/pseudo_review.py ----
+def _pr_rows():
+    import random
+    rnd = random.Random(3)
+    cols, types, gens = ["red", "blue", "gray", "black"], ["jacket", "coat", "vest", "hoodie"], ["male", "female", "unknown"]
+    rows = []
+    for i in range(60):
+        rows.append({"video_id": f"v{i % 6}", "crop_id": f"c{i}", "snapshot_id": f"s{i}", "person_idx": str(i % 3),
+                     "split": "train" if i % 3 else "val", "hard": str(int(i % 7 == 0)), "flag_edge": "0", "flag_overlap": "0", "flag_small": "0",
+                     "full_path": f"data/x/c{i}.jpg", "pseudo_color": rnd.choice(cols), "pseudo_type": rnd.choice(types) if i % 5 else "",
+                     "pseudo_gender": rnd.choice(gens), "assigned": ""})
+    return rows
+
+
+def test_pseudo_review_sample_and_assign():
+    from eval import pseudo_review as pr
+    rows = _pr_rows()
+    idx, _ = pr.pick_stratified(rows, 30, seed=0, key_min=2, class_min=1, split_min=5, hard_min=2)
+    assert len(idx) == 30 and len(set(idx)) == 30
+    assert idx == pr.pick_stratified(rows, 30, seed=0, key_min=2, class_min=1, split_min=5, hard_min=2)[0]
+    sel = pr.assign([rows[i] for i in idx], list(pr.LABELERS), 6, 0)
+    assert sum(r["assigned"] == "all" for r in sel) == 6
+    assert {r["assigned"] for r in sel} == {"all", "saniya", "aigerim", "aray"}
+    assert any(r["split"] == "val" for r in sel) and any(r["hard"] == "1" for r in sel)
+
+
+def test_pseudo_review_correctness_and_agreement():
+    from eval import pseudo_review as pr
+    assert pr.is_correct("type", "vest", "other", "") and pr.is_correct("type", "vest", "other", "vest")
+    assert not pr.is_correct("type", "vest", "jacket") and not pr.is_correct("type", "vest", "other", "dress")
+    assert pr.is_correct("color", "red", "red") and not pr.is_correct("color", "red", "pink")
+    a = ["x", "x", "y", "y"]
+    assert pr.kappa(a, a) == 1.0 and pr.kappa(a, ["y", "y", "x", "x"]) == -1.0
+    lo, hi = pr.wilson(8, 10)
+    assert 0.4 < lo < 0.8 < hi < 1.0
+
+
+def test_pseudo_review_prepare_evaluate(tmp_path, monkeypatch):
+    from eval import pseudo_review as pr
+    rows = pr.assign(_pr_rows()[:24], list(pr.LABELERS), 6, 0)
+    for r in rows:
+        r["pseudo_type"] = r["pseudo_type"] or "jacket"
+    crop_dir = tmp_path / "data" / "x"
+    crop_dir.mkdir(parents=True)
+    for r in rows:
+        (crop_dir / (r["crop_id"] + ".jpg")).write_bytes(b"x")
+    monkeypatch.setattr(pr, "ROOT", tmp_path)
+    sample = tmp_path / "sample.csv"
+    pr.write_csv(sample, rows, pr.SAMPLE_COLS)
+    out = tmp_path / "data" / "pages"
+    made = pr.prepare(sample, out, only=["saniya"])
+    assert len(made) == 1 and made[0][1] == 6 + 6 and made[0][2] == 6
+    html = (out / "pseudo_review_saniya.html").read_text(encoding="utf-8")
+    assert "file://" not in html and "../x/" in html
+    try:
+        pr.prepare(sample, tmp_path / "pages_in_repo", only=["saniya"])
+        assert False
+    except pr.InputError:
+        pass
+    # синтетические «ответы»: все три принимают псевдо-метки, у aray один цвет исправлен
+    revs = []
+    for lab in pr.LABELERS:
+        rr = pr.review_rows_for(rows, lab, False, 0)
+        for r in rr:
+            r["checked"] = 1
+            if lab == "aray" and r is rr[0]:
+                r["color"] = "pink" if r["color"] != "pink" else "red"
+        pr.write_csv(tmp_path / f"pseudo_review_{lab}.csv", rr, pr.REVIEW_COLS)
+    md, res = pr.evaluate(sample, [str(tmp_path / "pseudo_review_*.csv")], thr=0.5, min_n=2)
+    assert "Согласие разметчиков" in md and res["agreement"]["n_common"] == 6
+    ok = sum(r["ok"] for r in res["tabs"]["gender"])
+    assert ok == len(res["tabs"]["gender"]) > 0
+    # чужое значение вне словаря отвергается
+    bad = pr.read_csv(tmp_path / "pseudo_review_saniya.csv")
+    bad[0]["color"] = "turquoise"
+    pr.write_csv(tmp_path / "bad.csv", bad, pr.REVIEW_COLS)
+    try:
+        pr.evaluate(sample, [str(tmp_path / "bad.csv")])
+        assert False
+    except pr.InputError:
+        pass
