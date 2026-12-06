@@ -1,0 +1,11 @@
+# этап 4: классификатор и сборка выборки (cv/requirements.txt остаётся для YOLO)
+torch>=2.2
+torchvision
+transformers>=4.40      # SigLIP (проверено на 5.x; на 4.x тоже должно работать)
+scikit-learn            # тянет scipy (калибровка)
+scipy
+opencv-python
+pillow
+numpy
+boto3                   # листинг и скачивание MEVA с AWS (cv.build_train_set)
+pytest
