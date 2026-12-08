@@ -230,7 +230,25 @@ c = conn_new(); init_db.apply_all(c); s4.register_model(c, **M)
 st_ = _St(); r_ = qv.render_models(st_, s4.list_models(c))
 check("модель в таблице: клипы, обучающие кропы, метрики", len(r_) == 1 and r_[0]["Model"] == "siglip_ft_v1" and r_[0]["Train clips"] == 2
       and r_[0]["Train crops"] == 1540 and "0.82" in r_[0]["Metrics"], r_)
+check("метрики по головам отдельными колонками", all(k in r_[0] for k in ("Color acc", "Color F1", "Type acc", "Gender acc", "Test n")), r_)
+a_ = qv.models_table([{"model_id": "g", "kind": "vanilla", "metrics": {"gender": {"accuracy": 0.62925, "macro_f1": 0.5101, "n": 294}}}])[0]
+check("число в колонке округлено, чужие головы пусты", a_["Gender acc"] == 0.629 and a_["Gender F1"] == 0.51 and a_["Color acc"] == "" and a_["Test n"] == 294, a_)
 check("пустые метрики не выдумываются", qv.models_table([{"model_id": "x", "kind": "vanilla"}])[0]["Metrics"] == "")
+
+print("== models add: папка с record.json (формат ml/train.py), предупреждение без эталона ==")
+c = conn_new(); init_db.apply_all(c)
+rec = {"model_id": "siglip_ft_color-type_x", "kind": "siglip_ft", "heads": "color,type", "train_clips": ["v_train"], "n_train": 900,
+       "weights_path": "models/x/model.pt", "trained_at": "2026-12-06T10:00:00",
+       "metrics": {"color": {"n": 303, "accuracy": 0.8, "macro_f1": 0.5, "top2": 0.9, "ece": 0.05}}, "split_note": "x"}
+d_ = TMP / "models_dir" / "m1"; d_.mkdir(parents=True); (d_ / "record.json").write_text(json.dumps(rec), encoding="utf-8")
+fl = s4.expand_files([str(TMP / "models_dir")])
+check("папка раскрывается в record.json", fl == [str(d_ / "record.json")], fl)
+check("маска раскрывается", s4.expand_files([str(TMP / "models_dir" / "*" / "record.json")]) == fl)
+r = s4.load_models_file(fl[0], c)
+check("record.json принят как есть", r["ok"] and r["rows"] == 1, r)
+check("без эталонных видео в базе: предупреждение, что утечка не проверена", r["warnings"] and "утечка не выполнена" in r["warnings"][0] or r["warnings"] and "не выполнена" in r["warnings"][0], r["warnings"])
+check("после загрузки кропов эталона предупреждения нет", (gl.load_crops_index(str(pc), c) is not None) and
+      not s4.load_models_file(fl[0], c)["warnings"])
 
 print("== CLI без базы ==")
 import os

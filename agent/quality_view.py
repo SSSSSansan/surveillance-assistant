@@ -79,17 +79,32 @@ def render_comparison(st, root=qh.ROOT, video_id=None, title=True):
     return rows
 
 
+def _head_metric(met, head, key):
+    """Число из metrics[head][key] округлённое до 3 знаков; нет значения -> пусто (ничего не выдумываем)."""
+    v = (met.get(head) or {}).get(key) if isinstance(met.get(head), dict) else None
+    return round(v, 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else ""
+
+
 def models_table(models):
-    """Rows for the «Trained models» table. metrics is shown as compact text: nothing is invented, a missing value stays empty."""
+    """Rows for the «Trained models» table: accuracy and macro-F1 per head in separate columns (empty if not reported),
+    plus the full metrics as compact text. A missing value stays empty."""
     import json
     rows = []
     for m in models:
         met = m.get("metrics") or {}
-        rows.append({"Model": m.get("model_id", ""), "Kind": m.get("kind", ""), "Heads": m.get("heads") or "",
-                     "Train clips": len(m.get("train_clips") or []), "Train crops": m.get("n_train") if m.get("n_train") is not None else "",
-                     "Trained at": m.get("trained_at") or "",
-                     "Metrics": json.dumps(met, ensure_ascii=False, sort_keys=True) if met else "",
-                     "Split note": m.get("split_note") or ""})
+        row = {"Model": m.get("model_id", ""), "Kind": m.get("kind", ""), "Heads": m.get("heads") or "",
+               "Train clips": len(m.get("train_clips") or []),
+               "Train crops": m.get("n_train") if m.get("n_train") is not None else "",
+               "Trained at": m.get("trained_at") or ""}
+        for head in ("color", "type", "gender"):
+            row[f"{head.capitalize()} acc"] = _head_metric(met, head, "accuracy")
+            row[f"{head.capitalize()} F1"] = _head_metric(met, head, "macro_f1")
+        ns = [(met.get(h) or {}).get("n") for h in ("color", "type", "gender") if isinstance(met.get(h), dict)]
+        ns = [n for n in ns if isinstance(n, (int, float)) and not isinstance(n, bool)]
+        row["Test n"] = int(max(ns)) if ns else ""
+        row["Metrics"] = json.dumps(met, ensure_ascii=False, sort_keys=True) if met else ""
+        row["Split note"] = m.get("split_note") or ""
+        rows.append(row)
     return rows
 
 

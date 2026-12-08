@@ -6,6 +6,7 @@
     py -m database.stage4_loader --init-schema                    # колонки и таблицы этапа 4 (безопасно повторять)
     py -m database.stage4_loader models list                      # обученные модели
     py -m database.stage4_loader models add models.json           # записать модель(и) и метрики, см. register_model
+    py -m database.stage4_loader models add models                # все models/*/record.json (их пишет ml/train.py)
     py -m database.stage4_loader events gold_events.json          # gold-лог разыгранного отрезка (T33)
 Всё сразу на чистой базе: py -m database.init_db
 
@@ -174,6 +175,13 @@ def register_model(conn, model_id, kind, heads, train_clips=None, n_train=None, 
     clips = train_clips if train_clips is not None else []
     if not isinstance(clips, (list, tuple)) or not all(_str(c) for c in clips):
         return False, "train_clips: список непустых строк (video_id)"
+    if isinstance(n_train, dict):  # ml/train.py пишет {"color": 1141}: по числу на голову
+        vals = list(n_train.values())
+        if not vals or not all(_num(v) for v in vals):
+            return False, f"n_train: словарь из чисел, получено {n_train!r}"
+        metrics = dict(metrics or {})
+        metrics.setdefault("n_train_by_head", n_train)
+        n_train = max(vals)  # в колонку кладём наибольшее; полный словарь лежит в metrics
     if n_train is not None and not (_num(n_train) and n_train == int(n_train) and n_train >= 0):
         return False, f"n_train: целое >= 0, получено {n_train!r}"
     if metrics is not None and not isinstance(metrics, dict):
@@ -183,10 +191,11 @@ def register_model(conn, model_id, kind, heads, train_clips=None, n_train=None, 
     except (TypeError, ValueError) as e:
         return False, f"metrics не превращается в JSON: {e}"
     try:
-        leak = sorted(set(clips) & gold_video_ids(conn))
+        gold_ids = gold_video_ids(conn)
+        leak = sorted(set(clips) & gold_ids)
     except Exception as e:  # noqa: BLE001  (таблиц эталона нет: проверить нечего)
         conn.rollback()
-        leak = []
+        gold_ids, leak = set(), []
     if leak:
         return False, f"утечка: видео {', '.join(leak)} есть в эталоне (тест), на них учить нельзя"
     cur = conn.cursor()
@@ -200,6 +209,9 @@ def register_model(conn, model_id, kind, heads, train_clips=None, n_train=None, 
             [model_id.strip(), kind, ",".join(hs), json.dumps(list(clips), ensure_ascii=False),
              None if n_train is None else int(n_train), weights_path, trained_at or _now(), metrics_json, split_note])
         conn.commit()
+        if clips and not gold_ids:
+            return True, ("сохранено, НО проверка утечки не выполнена: в базе нет эталонных видео "
+                          "(загрузите индексы кропов: py -m database.gold_loader crops <файл>)")
         return True, "сохранено"
     except Exception as ex:  # noqa: BLE001
         conn.rollback()
@@ -246,6 +258,8 @@ def load_models_file(path, conn=None):
                                      m.get("trained_at"))
             if ok:
                 done += 1
+                if msg != "сохранено":
+                    rep["warnings"].append(f"[{i}] {m.get('model_id')!r}: {msg}")
             else:
                 rep["errors"].append(f"[{i}] {m.get('model_id')!r}: {msg}")
         rep["rows"] = done
@@ -452,6 +466,21 @@ def load_gold_events(path, conn=None, dataset=None):
     return _write(conn, own, rep, st)
 
 
+def expand_files(items, record="record.json"):
+    """PowerShell не раскрывает маски: раскрываем сами. Папка models/ -> models/*/record.json (формат ml/train.py)."""
+    import glob
+    out = []
+    for it in items:
+        p = Path(it)
+        if p.is_dir():
+            out += sorted(str(x) for x in p.glob(f"*/{record}")) or sorted(str(x) for x in p.glob(record))
+        elif any(ch in it for ch in "*?["):
+            out += sorted(glob.glob(it))
+        else:
+            out.append(it)
+    return out
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Схема этапа 4, модели, gold-лог")
     p.add_argument("--init-schema", action="store_true", help="колонки и таблицы этапа 4 (безопасно повторять)")
@@ -479,9 +508,10 @@ def main(argv=None):
                 finally:
                     conn.close()
             else:
-                if not a.file:
-                    p.error("models add: укажите файл")
-                for f in a.file:
+                files = expand_files(a.file)
+                if not files:
+                    p.error("models add: файлы не найдены (можно папку models/ или models/*/record.json)")
+                for f in files:
                     res = load_models_file(f)
                     print(json.dumps(res, ensure_ascii=False, indent=2))
                     bad = bad or not res["ok"]
