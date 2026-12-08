@@ -1,0 +1,10 @@
+gold\pred,beige,black,blue,brown,gray,green,multicolor,purple,red
+beige,3,14,0,0,10,0,0,0,3
+black,0,135,0,0,0,0,0,0,1
+blue,0,5,13,0,2,0,0,0,0
+brown,0,18,0,0,0,0,0,0,0
+gray,0,16,3,0,6,0,0,0,0
+green,0,13,0,0,0,0,0,0,0
+multicolor,0,13,0,0,0,0,0,0,4
+purple,0,1,0,0,0,0,0,1,13
+red,0,1,0,0,0,0,0,0,12

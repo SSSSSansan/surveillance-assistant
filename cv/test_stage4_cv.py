@@ -272,3 +272,38 @@ def test_resplit_keeps_selection_journal(tmp_path):
     finalize([tmp_path / vid], tmp_path, ["2018-03-15.x"], journal_md=j)
     rep = (tmp_path / "report.md").read_text(encoding="utf-8")
     assert "x.avi" in rep and "train 14" not in rep  # журнал сохранён, а старые числа train/val не перенесены
+
+
+def test_scan_does_not_overwrite_edited_md(tmp_path):
+    import shutil
+    if not shutil.which("ffmpeg"):
+        import pytest
+        pytest.skip("нужен ffmpeg")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=3", "-c:v", "mpeg4",
+                    str(tmp_path / "v.mp4")], check=True)
+    md = tmp_path / "kbtu_data.md"
+    md.write_text("РУЧНЫЕ ПРАВКИ", encoding="utf-8")
+    r = _sub([sys.executable, "-m", "cv.kbtu_inventory", "scan", str(tmp_path / "v.mp4"), "--csv", str(tmp_path / "i.csv"), "--md", str(md)])
+    assert r.returncode == 0 and md.read_text(encoding="utf-8") == "РУЧНЫЕ ПРАВКИ" and (tmp_path / "kbtu_data.new.md").exists()
+    r = _sub([sys.executable, "-m", "cv.kbtu_inventory", "scan", str(tmp_path / "v.mp4"), "--csv", str(tmp_path / "i.csv"), "--md", str(md), "--force"])
+    assert "РУЧНЫЕ ПРАВКИ" not in md.read_text(encoding="utf-8")
+
+
+def test_wb_ablation_table(tmp_path, monkeypatch):
+    import cv.wb_ablation as w
+    import ml.gold
+    from cv.imgio import imwrite
+    items = []
+    for i in range(12):
+        p = tmp_path / f"c{i}.png"
+        imwrite(p, np.full((40, 20, 3), (30, 30, 200) if i % 2 else (200, 60, 30), np.uint8))
+        items.append({"crop_id": f"sn_0000_p{i:02d}", "video_id": "v", "snapshot_id": "sn_0000", "person_idx": i, "kept": True,
+                      "path": str(p), "hard": bool(i % 3 == 0), "box_h": 90})
+    idx = tmp_path / "idx.json"
+    idx.write_text(json.dumps(items), encoding="utf-8")
+    gold = {("v", "sn_0000", i): {"color": "red" if i % 2 else "blue", "type": None, "gender": None, "visible": "да", "box_h": 90} for i in range(12)}
+    monkeypatch.setattr(w, "get_gold", lambda *a, **k: gold)
+    monkeypatch.setattr(sys, "argv", ["wb", "--index", str(idx), "--out", str(tmp_path / "wb.md")])
+    w.main()
+    md = (tmp_path / "wb.md").read_text(encoding="utf-8")
+    assert "macro-F1" in md and "всегда black" in md and "Бонферрони" in md and md.count("\n| ") >= 6
