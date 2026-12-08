@@ -151,5 +151,86 @@ rows2 = list(csv.DictReader(open(out, encoding="utf-8-sig")))
 check("достаточно данных: >=60, >=15 «нет», >=10 про число людей, код 0",
       code == 0 and len(rows2) >= 60 and sum(1 for r in rows2 if r["negative"]) >= 15
       and sum(1 for r in rows2 if r["category"] == "count_at") >= 10, (code, len(rows2)))
+
+# ---------- этап 4 (T47): вопросы про пол и правда из базы ----------
+print("== пол и база ==")
+import sqlite3
+from agent.demo_db import Shim
+from database import gold_loader as gl, init_db
+G = "vidG"
+GH = PH + ["gender"]
+
+
+def wpeople_g(name, rows):
+    with open(TMP / name, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f); w.writerow(GH); w.writerows(rows)
+
+
+gA, gB, gC = [], [], []
+for s in range(8):
+    for i in range(4):
+        c = COL[(s + i) % 6]; t = TYP[i % 6]
+        g = "male" if i % 2 == 0 else "female"
+        for lst, who in ((gA, "A"), (gB, "B"), (gC, "C")):
+            lst.append([G, f"sn_{s:04d}", i, c, "", t, "да", 100, who, g])
+# человек 50: красный, пол не определён всеми (unknown) -> «красный мужчина/женщина» нельзя считать «нет»
+for lst, who in ((gA, "A"), (gB, "B"), (gC, "C")):
+    lst.append([G, "sn_0000", 50, "red", "", "coat", "да", 100, who, "unknown"])
+# человек 51: ничья по полу (male, female, unknown)
+for lst, who, g in ((gA, "A", "male"), (gB, "B", "female"), (gC, "C", "unknown")):
+    lst.append([G, "sn_0000", 51, "green", "", "coat", "да", 100, who, g])
+GP = [str(TMP / "g_people_*.csv")]
+wpeople_g("g_people_a.csv", gA); wpeople_g("g_people_b.csv", gB); wpeople_g("g_people_c.csv", gC)
+wframes("g_frames_a.csv", [[G, f"sn_{s:04d}", 5, "A"] for s in range(8)])
+gp, gst = mq.load_people(GP, G)
+check("пол: большинство по людям", gp[("sn_0000", 0)]["gender"] == "male" and gp[("sn_0000", 1)]["gender"] == "female")
+check("пол: все unknown -> None, ничья -> None", gp[("sn_0000", 50)]["gender"] is None and gp[("sn_0000", 51)]["gender"] is None)
+check("пол: претензии разметчиков (без unknown)", gp[("sn_0000", 51)]["claim_g"] == {"male", "female"} and gp[("sn_0000", 50)]["claim_g"] == set())
+grows = mq.build(gp, {}, {}, G, seed=0)
+gq = [r for r in grows if r["category"] == "exists_gender_color"]
+check("вопросы про пол есть, и «да» и «нет», ru и en", gq and any(r["kind"] == "yes" for r in gq) and any(r["kind"] == "no" for r in gq)
+      and any(r["language"] == "en" for r in gq) and mq.check_gender(grows) == len(gq))
+good_gc = {(p["gender"], p["color"]) for p in gp.values() if p["gender"] and p["color"]}
+claimed_gc = {(g_, c_) for p in gp.values() for g_ in p["claim_g"] for c_ in p["claim_c"]}
+yes_ok = all(tuple(r["note"].split()[:2]) in good_gc for r in gq if r["kind"] == "yes")
+check("пол «да»: такой человек есть в эталоне", yes_ok)
+check("пол «нет»: никто не назван этим полом в этом цвете", all(tuple(r["note"].split()[:2]) not in claimed_gc for r in gq if r["kind"] == "no"))
+check("пол «нет»: цвет человека с неопределённым полом не даёт «нет» (red у unknown)",
+      not any(r["kind"] == "no" and r["note"].split()[1] == "red" for r in gq))
+check("слова про пол: «Был ли мужчина», «Была ли женщина»",
+      all(r["question"].startswith(("Был ли мужчина", "Была ли женщина", "Was there a man", "Was there a woman")) for r in gq))
+check("--no-gender: вопросов про пол нет", not [r for r in mq.build(gp, {}, {}, G, seed=0, with_gender=False) if r["category"] == "exists_gender_color"])
+check("без колонки gender вопросов про пол нет (старый эталон)", not [r for r in rows if r["category"] == "exists_gender_color"])
+
+# правда из базы = правда из CSV
+conn = Shim(sqlite3.connect(":memory:", check_same_thread=False))
+init_db.apply_all(conn)
+for fn in ("g_people_a.csv", "g_people_b.csv", "g_people_c.csv"):
+    with open(TMP / fn, newline="", encoding="utf-8") as f:
+        rr_ = list(csv.DictReader(f))
+    with open(TMP / ("db_" + fn), "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=list(rr_[0])); w.writeheader(); w.writerows(rr_)
+    assert gl.import_people_csv(TMP / ("db_" + fn), conn)["ok"]
+dbp, dbst = mq.load_people_db(conn, G)
+same = all(dbp[k]["color"] == gp[k]["color"] and dbp[k]["type"] == gp[k]["type"] and dbp[k]["gender"] == gp[k]["gender"]
+           and dbp[k]["claim_c"] == gp[k]["claim_c"] and dbp[k]["claim_g"] == gp[k]["claim_g"] for k in gp)
+check("база: те же люди, цвет, тип, пол и претензии, что из CSV", set(dbp) == set(gp) and same, [k for k in gp if k not in dbp][:3])
+check("база: статистика споров как из CSV", dbst["tie_color"] == gst["tie_color"] and dbst["tie_type"] == gst["tie_type"], (dbst, gst))
+for fn_ in ("g_frames_a.csv",):
+    assert gl.import_frames_csv(TMP / fn_, conn)["ok"]
+check("база: кадры как из CSV", mq.load_frames_db(conn, G)[0] == mq.load_frames([str(TMP / "g_frames_*.csv")], G)[0])
+check("база: видео выбирается и без --video, если оно одно", mq.pick_video_db(conn, None) == G)
+try:
+    mq.pick_video_db(conn, "нет_такого")
+    check("база: чужое видео -> остановка", False)
+except SystemExit as e_:
+    check("база: чужое видео -> остановка с пояснением", "нет в базе" in str(e_))
+# решение «Resolve disagreements» меняет правду из базы, а исходные метки остаются
+from database import stage4_loader as s4
+s4.save_resolution(conn, G, "sn_0000", 51, "Lead", "green", "coat", "да", "female")
+dbp2, _ = mq.load_people_db(conn, G)
+check("база: решение лида главнее (пол ничьи -> female)", dbp2[("sn_0000", 51)]["gender"] == "female" and dbp[("sn_0000", 51)]["gender"] is None)
+check("база: претензии берутся из исходных меток, а не из решения", dbp2[("sn_0000", 51)]["claim_g"] == {"male", "female"})
+
 print(f"\nИТОГО провалов: {FAILS}")
 raise SystemExit(1 if FAILS else 0)

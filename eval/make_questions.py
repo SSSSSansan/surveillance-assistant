@@ -16,6 +16,12 @@
     не превращают «нет» в ошибку;
   * число людей на кадре: большинство голосов разметчиков; ничья = кадр пропускается;
   * «кофта» = sweater или hoodie (так ищет агент); остальные русские названия строгие.
+Этап 4 (T47): вопросы про пол («Был ли мужчина в чёрной одежде?»). Пол в эталоне: eval/gold_real_gender/*.csv (колонка gender)
+или вью gold_people_consensus в базе:
+    py -m eval.make_questions --video <id> --from-db        # правда из базы (DATABASE_URL), как считает вью gold_people_consensus
+Пол = воспринимаемый внешний признак по кропу; unknown и ничьи в вопросы не идут. ВНИМАНИЕ: агент пока не умеет фильтровать по полу
+(в agent/snapshot_tools.py нет аргумента gender), поэтому вопросы про пол сейчас измерят отсутствие функции, а не качество
+распознавания; --no-gender убирает их из файла.
 Это ответы по ЭТАЛОНУ, а агент отвечает по базе (по результатам детектора и VLM). Расхождение и есть измеряемое.
 Требования плана: минимум 60 вопросов, 15 отрицательных, 10 про число людей. Если данных не хватает, скрипт
 пишет, чего именно, и завершается с кодом 2 (файл при этом всё равно записывается).
@@ -35,7 +41,8 @@ from eval.score_methods import _expand, _majority
 
 EVAL_DIR = Path(__file__).resolve().parent
 FIELDS = ["id", "video_id", "category", "language", "question", "kind", "want", "negative", "note"]
-MIN_TOTAL, MIN_NEG, MIN_COUNT = 60, 15, 10
+MIN_TOTAL, MIN_NEG, MIN_COUNT, MIN_GENDER = 60, 15, 10, 6
+GENDERS = ("male", "female")
 STEP_SEC = 30.0
 
 # Русские прилагательные: (женский род, мужской/средний), предложный падеж: «в красной куртке», «в красном свитере».
@@ -54,6 +61,8 @@ TYPE_RU = {
     "dress": ("платье", 1, "dress"), "vest": ("жилете", 1, "vest"),
 }
 SKIP = {"unknown", "other", "uniform", ""}
+# пол: (глагол «был/была» + существительное, English)
+GENDER_RU = {"male": ("Был ли мужчина", "man"), "female": ("Была ли женщина", "woman")}
 
 
 def adj(color, gender):
@@ -90,8 +99,10 @@ def load_people(paths, video):
         tie_type += int(c2)
         claim_c = {v for r in rs for v in (r.get("color"), r.get("color_2")) if v and v != "unknown"}
         claim_t = {r["type"] for r in rs if r.get("type") and r["type"] != "unknown"}
+        gen, _ = _majority(rs, "gender")
+        claim_g = {r["gender"] for r in rs if r.get("gender") in GENDERS}
         people[k] = {"color": col if col != "unknown" else None, "type": typ if typ not in (None, "unknown") else None,
-                     "claim_c": claim_c, "claim_t": claim_t}
+                     "claim_c": claim_c, "claim_t": claim_t, "gender": gen if gen in GENDERS else None, "claim_g": claim_g}
     return people, {"people_total": len(groups), "people_used": len(people), "tie_color": tie_color, "tie_type": tie_type}
 
 
@@ -114,6 +125,69 @@ def load_frames(paths, video):
             continue
         out[sn] = c[0][0]
     return out, ties
+
+
+def load_people_db(conn, video):
+    """То же, что load_people, но правда берётся из вью gold_people_consensus (итог большинства и решений «Resolve disagreements»),
+    а претензии разметчиков (для «нет») из labels_gold_people. Нужна база с этапом 4 (py -m database.init_db)."""
+    cur = conn.cursor()
+    cur.execute("SELECT snapshot_id, person_idx, color, type, visible, gender FROM gold_people_consensus WHERE video_id = %s", (video,))
+    cons = cur.fetchall()
+    cur.execute("SELECT snapshot_id, person_idx, color, color_2, type, gender FROM labels_gold_people WHERE video_id = %s", (video,))
+    labs = cur.fetchall()
+    cur.close()
+    claims = defaultdict(lambda: [set(), set(), set()])
+    for sn, idx, c1, c2, t, g in labs:
+        cl = claims[(str(sn).strip(), int(idx))]
+        cl[0].update(v for v in (c1, c2) if v and v != "unknown")
+        if t and t != "unknown":
+            cl[1].add(t)
+        if g in GENDERS:
+            cl[2].add(g)
+    people, tie_color, tie_type = {}, 0, 0
+    for sn, idx, col, typ, vis, gen in cons:
+        k = (str(sn).strip(), int(idx))
+        if vis in ("не видно", "not_visible"):
+            continue
+        tie_color += int(col is None)
+        tie_type += int(typ is None)
+        cl = claims[k]
+        people[k] = {"color": col if col != "unknown" else None, "type": typ if typ not in (None, "unknown") else None,
+                     "claim_c": set(cl[0]), "claim_t": set(cl[1]), "gender": gen if gen in GENDERS else None, "claim_g": set(cl[2])}
+    return people, {"people_total": len(cons), "people_used": len(people), "tie_color": tie_color, "tie_type": tie_type}
+
+
+def load_frames_db(conn, video):
+    cur = conn.cursor()
+    cur.execute("SELECT snapshot_id, true_people_count FROM labels_gold_frames WHERE video_id = %s", (video,))
+    rows = cur.fetchall()
+    cur.close()
+    counts = defaultdict(list)
+    for sn, n in rows:
+        counts[str(sn).strip()].append(int(n))
+    out, ties = {}, 0
+    for sn, vals in counts.items():
+        c = Counter(vals).most_common()
+        if len(c) > 1 and c[0][1] == c[1][1]:
+            ties += 1
+            continue
+        out[sn] = c[0][0]
+    return out, ties
+
+
+def pick_video_db(conn, wanted):
+    cur = conn.cursor()
+    cur.execute("SELECT DISTINCT video_id FROM labels_gold_people ORDER BY 1")
+    seen = [r[0] for r in cur.fetchall()]
+    cur.close()
+    wanted = wanted or os.environ.get("DEFAULT_VIDEO_ID", "").strip() or None
+    if wanted:
+        if wanted not in seen:
+            raise SystemExit(f"Видео {wanted} нет в базе. Есть: {', '.join(seen) or 'ничего'}")
+        return wanted
+    if len(seen) == 1:
+        return seen[0]
+    raise SystemExit("В базе несколько видео: укажите --video. Есть: " + ", ".join(seen))
 
 
 def load_times(index_paths, video):
@@ -156,7 +230,7 @@ def pick_video(people_paths, frames_paths, wanted):
 
 # ---------- генерация ----------
 
-def build(people, frames, times, video, seed=0):
+def build(people, frames, times, video, seed=0, with_gender=True):
     rnd = random.Random(seed)
     rows = []
 
@@ -227,6 +301,36 @@ def build(people, frames, times, video, seed=0):
     for c, t in rnd.sample(en_neg, min(5, len(en_neg))):
         add("exists_color_type", "en", en_q(c, t), "no", neg=True, note=f"{c} {t}")
 
+    # 7. пол + цвет (T47): «Был ли мужчина в чёрной одежде?»
+    if with_gender:
+        gc_pos = sorted({(p["gender"], p["color"]) for p in people.values()
+                         if p.get("gender") in GENDERS and p["color"] in COLOR_RU})
+        claimed_gc = {(g, c) for p in people.values() for g in p.get("claim_g", ()) for c in p["claim_c"]}
+        # человек без определённого пола (unknown у всех) мог быть любого: его цвет не делает «нет» безопасным ни для одного пола
+        claimed_gc |= {(g, c) for p in people.values() if not p.get("claim_g") for g in GENDERS for c in p["claim_c"]}
+        genders_seen = {g for g, _ in gc_pos}
+        gc_neg = [(g, c) for g in sorted(genders_seen) for c in COLOR_RU if (g, c) not in claimed_gc]
+        gc_hard = [x for x in gc_neg if x[1] in colors_pos]          # цвет в кадре есть, но у людей другого пола
+        gc_easy = [x for x in gc_neg if x not in gc_hard]
+
+        def q_gc(g, c, lang="ru"):
+            if lang == "en":
+                return f"Was there a {GENDER_RU[g][1]} in {c} clothing?"
+            return f"{GENDER_RU[g][0]} в {adj(c, 0)} одежде?"
+
+        for g, c in rnd.sample(gc_pos, min(8, len(gc_pos))):
+            add("exists_gender_color", "ru", q_gc(g, c), "yes", note=f"{g} {c}")
+        pick = rnd.sample(gc_hard, min(6, len(gc_hard)))
+        pick += rnd.sample(gc_easy, min(6 - len(pick), len(gc_easy))) if len(pick) < 6 else []
+        for g, c in pick:
+            add("exists_gender_color", "ru", q_gc(g, c), "no", neg=True,
+                note=f"{g} {c}" + (" (трудный)" if (g, c) in gc_hard else ""))
+        for g, c in rnd.sample(gc_pos, min(2, len(gc_pos))):
+            add("exists_gender_color", "en", q_gc(g, c, "en"), "yes", note=f"{g} {c}")
+        rest = [x for x in gc_hard if x not in pick] or [x for x in gc_neg if x not in pick]
+        for g, c in rnd.sample(rest, min(2, len(rest))):
+            add("exists_gender_color", "en", q_gc(g, c, "en"), "no", neg=True, note=f"{g} {c}")
+
     seen, out = set(), []
     for r in rows:
         if r["question"] in seen:
@@ -251,6 +355,12 @@ def check_requirements(rows):
     return miss
 
 
+def check_gender(rows):
+    """Подсказки про пол (не ошибка плана): есть ли вопросы про пол и хватает ли их."""
+    g = sum(1 for r in rows if r["category"] == "exists_gender_color")
+    return g
+
+
 def load_questions(path):
     """-> [(вопрос, kind, want)] в формате eval/eval_snapshots.py."""
     out = []
@@ -262,21 +372,35 @@ def load_questions(path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Вопросы из эталонной разметки (T27)")
-    ap.add_argument("--people", nargs="+", default=[str(EVAL_DIR / "gold_real" / "gold_people_*.csv")])
+    _gd = EVAL_DIR / "gold_real_gender"
+    ap.add_argument("--people", nargs="+", default=[str(_gd / "gold_people_*.csv") if any(_gd.glob("gold_people_*.csv"))
+                                                    else str(EVAL_DIR / "gold_real" / "gold_people_*.csv")])
     ap.add_argument("--frames", nargs="+", default=[str(EVAL_DIR / "gold" / "gold_frames_*.csv")])
     ap.add_argument("--frames-index", nargs="*", default=[])
     ap.add_argument("--video", default=None)
     ap.add_argument("--out", default=str(EVAL_DIR / "questions_gold.csv"))
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--from-db", action="store_true", help="правда из базы (gold_people_consensus), нужен DATABASE_URL")
+    ap.add_argument("--no-gender", action="store_true", help="не делать вопросы про пол")
     a = ap.parse_args(argv)
 
-    video = pick_video(a.people, a.frames, a.video)
-    people, pst = load_people(a.people, video)
-    frames, fties = load_frames(a.frames, video)
+    if a.from_db:
+        from agent import tools
+        conn = tools._connect()
+        try:
+            video = pick_video_db(conn, a.video)
+            people, pst = load_people_db(conn, video)
+            frames, fties = load_frames_db(conn, video)
+        finally:
+            conn.close()
+    else:
+        video = pick_video(a.people, a.frames, a.video)
+        people, pst = load_people(a.people, video)
+        frames, fties = load_frames(a.frames, video)
     times = load_times(a.frames_index, video)
     if not a.frames_index:
         print(f"Внимание: --frames-index не указан, время среза считается как номер * {STEP_SEC:g} с.")
-    rows = build(people, frames, times, video, a.seed)
+    rows = build(people, frames, times, video, a.seed, with_gender=not a.no_gender)
 
     with open(a.out, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
@@ -290,6 +414,14 @@ def main(argv=None):
     for cat, n in Counter(r["category"] for r in rows).items():
         print(f"  {cat}: {n}")
     print(f"Файл: {a.out}")
+    ng = check_gender(rows)
+    if not a.no_gender:
+        if ng == 0:
+            print("Внимание: вопросов про пол нет (в эталоне нет колонки gender или все unknown). "
+                  "Пол есть в eval/gold_real_gender/*.csv: --people eval/gold_real_gender/gold_people_*.csv", file=sys.stderr)
+        else:
+            print(f"Вопросов про пол: {ng}. Агент пока не умеет фильтровать по полу (нет аргумента gender в snapshot_tools): "
+                  "эти вопросы сейчас измерят отсутствие функции. Отделить их: --no-gender.")
     miss = check_requirements(rows)
     if miss:
         print("НЕ ХВАТАЕТ ДО ТРЕБОВАНИЙ ПЛАНА: " + "; ".join(miss), file=sys.stderr)
