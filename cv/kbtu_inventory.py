@@ -321,6 +321,7 @@ def main():
     s.add_argument("--md", default="docs/kbtu_data.md")
     s.add_argument("--owner", default="[ЗАПОЛНИТЬ]")
     s.add_argument("--where", default="[ЗАПОЛНИТЬ]")
+    s.add_argument("--force", action="store_true", help="перезаписать существующий --md (по умолчанию пишется рядом файл *.new.md, чтобы не потерять ручные правки)")
     c = sub.add_parser("cut")
     c.add_argument("video")
     c.add_argument("--start", required=True)
@@ -345,9 +346,13 @@ def main():
             w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
             w.writeheader()
             w.writerows(rows)
-        write_md(rows, a.md, a.owner, a.where, a.probe)
+        md_path = a.md
+        if Path(md_path).exists() and not a.force:
+            md_path = str(Path(md_path).with_suffix(".new.md"))
+            print(f"! {a.md} уже есть (в нём могут быть ручные правки): пишу в {md_path}. Перенеси оттуда таблицу, или --force, чтобы перезаписать")
+        write_md(rows, md_path, a.owner, a.where, a.probe)
         ok = [r for r in rows if "error" not in r]
-        print(f"файлов: {len(rows)} (не открылось: {len(rows) - len(ok)}); таблица {a.csv}; черновик {a.md}")
+        print(f"файлов: {len(rows)} (не открылось: {len(rows) - len(ok)}); таблица {a.csv}; черновик {md_path}")
         for r in ok[:20]:
             print(f"  {r['file']:40s} {r['width']}x{r['height']} {r['fps']}fps {r['duration_s']}s  {r['light_guess']}")
     elif a.cmd == "cut":
