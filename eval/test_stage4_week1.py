@@ -674,3 +674,100 @@ def test_pseudo_review_prepare_evaluate(tmp_path, monkeypatch):
         assert False
     except pr.InputError:
         pass
+
+
+# ---- vlm/export_pseudo_for_ml.py ----
+def _exp_setup(tmp_path):
+    import json
+    v_tr, v_va, v_te = (f"2018-03-0{d}.10-00-00.10-05-00.school.G421.r13" for d in (5, 6, 7))
+    cols = ["video_id", "crop_id", "snapshot_id", "person_idx", "split", "dataset", "color", "type", "gender",
+            "color_agreed", "type_agreed", "gender_agreed"]
+    rows = [
+        [v_tr, "sn_0001_p00", "sn_0001", 0, "train", "meva", "red", "vest", "male", 1, 1, 1],
+        [v_tr, "sn_0001_p01", "sn_0001", 1, "train", "meva", "", "jacket", "unknown", 0, 1, 1],
+        [v_va, "sn_0002_p00", "sn_0002", 0, "val", "meva", "blue", "", "", 1, 0, 0],
+        [v_va, "sn_0002_p01", "sn_0002", 1, "val", "meva", "", "", "", 0, 0, 0],
+    ]
+    inp = tmp_path / "in.csv"
+    with open(inp, "w", newline="", encoding="utf-8") as f:
+        import csv as _c
+        w = _c.writer(f)
+        w.writerow(cols)
+        w.writerows(rows)
+    idx = [{"video_id": r[0], "crop_id": r[1], "snapshot_id": r[2], "person_idx": r[3], "kept": True, "full_path": f"x/{r[1]}.jpg"} for r in rows]
+    (tmp_path / "idx.json").write_text(json.dumps(idx), encoding="utf-8")
+    (tmp_path / "split.json").write_text(json.dumps({"train": [v_tr], "val": [v_va], "test": [v_te]}), encoding="utf-8")
+    tidx = [{"video_id": v_te, "crop_id": "t0", "snapshot_id": "sn_0000", "person_idx": 0, "kept": True, "full_path": "t0.jpg"}]
+    (tmp_path / "test.json").write_text(json.dumps(tidx), encoding="utf-8")
+    return inp, v_tr, v_va, v_te
+
+
+def _exp_args(tmp_path, inp, out, *extra):
+    return ["--in", str(inp), "--out", str(out), "--index", str(tmp_path / "idx.json"), "--split", str(tmp_path / "split.json"),
+            "--test-index", str(tmp_path / "test.json"), *extra]
+
+
+def test_export_pseudo_agreed_and_loader(tmp_path):
+    from ml.data import load_pseudo
+    from vlm import export_pseudo_for_ml as ex
+    inp, v_tr, v_va, _ = _exp_setup(tmp_path)
+    out = tmp_path / "pl.csv"
+    assert ex.main(_exp_args(tmp_path, inp, out)) == 0
+    ps = load_pseudo(out)
+    assert ps == {(v_tr, "sn_0001", 0): {"color": "red", "type": "vest", "gender": "male"},
+                  (v_tr, "sn_0001", 1): {"type": "jacket", "gender": "unknown"}, (v_va, "sn_0002", 0): {"color": "blue"}}
+    rows = ex.read_csv(out)
+    assert rows[1]["color"] == "" and rows[1]["color_agree"] == "0" and rows[1]["type_agree"] == "1"
+    # all_agreed: только кроп, где согласны все три поля
+    out2 = tmp_path / "pl2.csv"
+    assert ex.main(_exp_args(tmp_path, inp, out2, "--mode", "all_agreed")) == 0
+    assert len(load_pseudo(out2)) == 1
+    # --drop убирает класс, но не кроп целиком
+    out3 = tmp_path / "pl3.csv"
+    assert ex.main(_exp_args(tmp_path, inp, out3, "--drop", "type:vest")) == 0
+    assert "type" not in load_pseudo(out3)[(v_tr, "sn_0001", 0)]
+
+
+def test_export_pseudo_leak_and_kbtu_stop(tmp_path):
+    from vlm import export_pseudo_for_ml as ex
+    inp, v_tr, v_va, v_te = _exp_setup(tmp_path)
+    text = inp.read_text(encoding="utf-8")
+    bad = tmp_path / "bad.csv"
+    bad.write_text(text.replace(v_va, v_te), encoding="utf-8")  # тестовое видео в метках
+    out = tmp_path / "o1.csv"
+    assert ex.main(_exp_args(tmp_path, bad, out)) == 1 and not out.exists()
+    kb = tmp_path / "kb.csv"
+    kb.write_text(text.replace(",meva,", ",kbtu,"), encoding="utf-8")
+    out = tmp_path / "o2.csv"
+    assert ex.main(_exp_args(tmp_path, kb, out)) == 1 and not out.exists()
+    # метка без кропа в индексе
+    import json
+    (tmp_path / "idx.json").write_text(json.dumps([]), encoding="utf-8")
+    out = tmp_path / "o3.csv"
+    assert ex.main(_exp_args(tmp_path, inp, out)) == 1 and not out.exists()
+
+
+def test_export_pseudo_reviewed_modes(tmp_path):
+    from ml.data import load_pseudo
+    from vlm import export_pseudo_for_ml as ex
+    inp, v_tr, v_va, _ = _exp_setup(tmp_path)
+    rev = tmp_path / "pseudo_review_x.csv"
+    cols = ["video_id", "snapshot_id", "person_idx", "color", "type", "type_note", "gender", "checked"]
+    with open(rev, "w", newline="", encoding="utf-8") as f:
+        import csv as _c
+        w = _c.writer(f)
+        w.writerow(cols)
+        w.writerow([v_tr, "sn_0001", 0, "pink", "other", "dress", "female", 1])  # человек исправил
+        w.writerow([v_va, "sn_0002", 1, "gray", "coat", "", "male", 1])           # модели расходились, человек добавил
+        w.writerow([v_va, "sn_0002", 0, "blue", "coat", "", "male", 0])           # не закончено: игнорируется
+    out = tmp_path / "r.csv"
+    assert ex.main(_exp_args(tmp_path, inp, out, "--mode", "reviewed", "--reviewed", str(rev))) == 0
+    ps = load_pseudo(out)
+    assert ps == {(v_tr, "sn_0001", 0): {"color": "pink", "type": "dress", "gender": "female"},
+                  (v_va, "sn_0002", 1): {"color": "gray", "type": "coat", "gender": "male"}}
+    out2 = tmp_path / "r2.csv"
+    assert ex.main(_exp_args(tmp_path, inp, out2, "--mode", "agreed+reviewed", "--reviewed", str(rev))) == 0
+    ps2 = load_pseudo(out2)
+    assert ps2[(v_tr, "sn_0001", 0)]["color"] == "pink" and ps2[(v_tr, "sn_0001", 1)] == {"type": "jacket", "gender": "unknown"}
+    assert ps2[(v_va, "sn_0002", 0)] == {"color": "blue"}  # незаконченная проверка не перекрывает
+    assert ex.main(_exp_args(tmp_path, inp, tmp_path / "r3.csv", "--mode", "reviewed", "--reviewed", str(tmp_path / "нет.csv"))) == 2
