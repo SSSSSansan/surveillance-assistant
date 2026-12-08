@@ -1,0 +1,28 @@
+{
+ "model_id": "vanilla_color_20261208-212404",
+ "kind": "vanilla",
+ "recipe": "vanilla",
+ "mode": "separate",
+ "arch": "resnet18",
+ "attrs": [
+  "color"
+ ],
+ "crop_kind": "torso",
+ "wb": "none",
+ "temperature": {
+  "color": 1.0
+ },
+ "aug": "basic",
+ "class_weights": "none",
+ "label_smoothing": 0.0,
+ "seed": 0,
+ "epochs": 10,
+ "probe_epochs": 0,
+ "ft_epochs": 0,
+ "lr": 0.0003,
+ "lr_backbone": 0.0003,
+ "unfreeze": 2,
+ "batch": 32,
+ "group": "vanilla_20261208-212258",
+ "tiny_siglip": false
+}

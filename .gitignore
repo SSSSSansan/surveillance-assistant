@@ -48,3 +48,25 @@ meva_train*/
 *_crops_index*.json
 *.pth
 *.bin
+
+# Model weights
+models/**/model.pt
+
+# Temporary export
+/models_metadata/
+
+# Transfer archives
+/for_saniya.zip
+/results_for_saniya*.zip
+/models_for_aigerim.zip
+
+# Duplicate report
+/docs/stage4/models_summary.md
+
+# Python cache
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# KBTU predictions — pending approval
+/results/cls-vanilla_kbtu*

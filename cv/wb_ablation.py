@@ -25,7 +25,8 @@ if str(ROOT) not in sys.path:
 from cv.color_hist import HistColorDescriber  # noqa: E402
 from cv.crop_flags import normalize_wb  # noqa: E402
 from cv.imgio import imread  # noqa: E402
-from ml.gold import load_consensus  # noqa: E402
+from eval.metrics import macro_f1  # noqa: E402
+from ml.gold import get_gold  # noqa: E402
 from ml.metrics import wilson  # noqa: E402
 
 VARIANTS = [("без коррекции", dict(wb_alpha=0.0), ("none", 0.0)),
@@ -41,7 +42,7 @@ def main():
     ap.add_argument("--index", nargs="+", required=True)
     ap.add_argument("--out", default="results/wb_ablation.md")
     a = ap.parse_args()
-    gold, _ = load_consensus()
+    gold = get_gold(verbose=True)  # тот же эталон и те же few-shot исключения, что в таблицах Сании
     items = []
     for pat in a.index:
         for p in sorted(glob.glob(pat)):
@@ -71,11 +72,14 @@ def main():
         c = sum(1 for o, o0 in zip(ok, oks[0]) if o0 and not o)  # стало неверно
         p = binomtest(b, b + c, 0.5).pvalue if b + c else 1.0
         vs = "база" if len(oks) == 1 else f"+{b} / -{c}, p={p:.3f}"
-        rows.append((name, fmt(ok), fmt(easy), fmt(hard), f"{pred.count('black') / len(pred):.2f}", vs))
-    head = "| вариант | accuracy цвета (все) | лёгкие | сложные | доля black в ответах | против \"без коррекции\" (парно: стало верно / неверно, критерий знаков) |\n|---|---|---|---|---|---|\n"
+        f1 = macro_f1([g for _, g in items], pred)
+        rows.append((name, fmt(ok), f"{f1:.3f}", fmt(easy), fmt(hard), f"{pred.count('black') / len(pred):.2f}", vs))
+    head = "| вариант | accuracy цвета (все) | macro-F1 | лёгкие | сложные | доля black в ответах | против \"без коррекции\" (парно: стало верно / неверно, критерий знаков) |\n|---|---|---|---|---|---|---|\n"
     md = head + "\n".join("| " + " | ".join(r) + " |" for r in rows)
     gb = sum(g == "black" for _, g in items) / len(items)
-    md += f"\n\nДоля black в эталоне: {gb:.2f}. Интервал: 95% Уилсон. Эталон: большинство троих.\n"
+    md += (f"\n\nТривиальная база «всегда black»: accuracy {gb:.3f} (доля black в эталоне). Любой вариант ниже этого числа хуже, чем не отвечать вовсе: "
+           f"смотри на macro-F1. Интервал: 95% Уилсон. Парное сравнение: критерий знаков по тем же кропам; вариантов сравнивается {len(VARIANTS) - 1}, "
+           f"при поправке Бонферрони порог p = {0.05 / (len(VARIANTS) - 1):.3f}. Эталон: консенсус Сании, n = {len(items)}.\n")
     print(md)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(md, encoding="utf-8")
