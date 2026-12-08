@@ -1,0 +1,28 @@
+{
+ "model_id": "vanilla_type_20261208-215342_improved",
+ "kind": "vanilla",
+ "recipe": "vanilla",
+ "mode": "separate",
+ "arch": "resnet18",
+ "attrs": [
+  "type"
+ ],
+ "crop_kind": "full",
+ "wb": "none",
+ "temperature": {
+  "type": 1.5654091326486033
+ },
+ "aug": "geo",
+ "class_weights": "sqrt_inv",
+ "label_smoothing": 0.1,
+ "seed": 0,
+ "epochs": 10,
+ "probe_epochs": 0,
+ "ft_epochs": 0,
+ "lr": 0.0003,
+ "lr_backbone": 0.0003,
+ "unfreeze": 2,
+ "batch": 32,
+ "group": "vanilla_20261208-215044",
+ "tiny_siglip": false
+}
