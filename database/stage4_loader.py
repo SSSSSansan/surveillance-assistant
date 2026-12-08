@@ -175,6 +175,13 @@ def register_model(conn, model_id, kind, heads, train_clips=None, n_train=None, 
     clips = train_clips if train_clips is not None else []
     if not isinstance(clips, (list, tuple)) or not all(_str(c) for c in clips):
         return False, "train_clips: список непустых строк (video_id)"
+    if isinstance(n_train, dict):  # ml/train.py пишет {"color": 1141}: по числу на голову
+        vals = list(n_train.values())
+        if not vals or not all(_num(v) for v in vals):
+            return False, f"n_train: словарь из чисел, получено {n_train!r}"
+        metrics = dict(metrics or {})
+        metrics.setdefault("n_train_by_head", n_train)
+        n_train = max(vals)  # в колонку кладём наибольшее; полный словарь лежит в metrics
     if n_train is not None and not (_num(n_train) and n_train == int(n_train) and n_train >= 0):
         return False, f"n_train: целое >= 0, получено {n_train!r}"
     if metrics is not None and not isinstance(metrics, dict):
