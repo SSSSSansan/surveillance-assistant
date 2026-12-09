@@ -202,6 +202,18 @@ def _connect():
     url = os.environ.get("DATABASE_URL")
     if not url:
         raise RuntimeError("Не задана переменная окружения DATABASE_URL")
+    if url.startswith("sqlite:///"):
+        # Локальный SQLite-файл вместо PostgreSQL (например, разметка КБТУ:
+        # DATABASE_URL=sqlite:///kbtu_local/kbtu_labeling.db). Путь без слэша в начале считается от корня проекта.
+        # Ветка PostgreSQL ниже не затронута.
+        import sqlite3
+        from pathlib import Path
+        from agent.demo_db import Shim
+        path = Path(url[len("sqlite:///"):])
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parents[1] / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return Shim(sqlite3.connect(str(path), check_same_thread=False))
     try:
         import psycopg2  # импорт здесь, чтобы тесты работали без psycopg2
     except ImportError as e:
