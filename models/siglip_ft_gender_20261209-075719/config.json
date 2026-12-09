@@ -1,0 +1,28 @@
+{
+ "model_id": "siglip_ft_gender_20261209-075719",
+ "kind": "siglip_ft",
+ "recipe": "siglip_ft",
+ "mode": "separate",
+ "arch": "siglip",
+ "attrs": [
+  "gender"
+ ],
+ "crop_kind": "full",
+ "wb": "none",
+ "temperature": {
+  "gender": 0.49836435816865576
+ },
+ "aug": "geo",
+ "class_weights": "sqrt_inv",
+ "label_smoothing": 0.1,
+ "seed": 0,
+ "epochs": 0,
+ "probe_epochs": 5,
+ "ft_epochs": 8,
+ "lr": 0.001,
+ "lr_backbone": 2e-05,
+ "unfreeze": 2,
+ "batch": 32,
+ "group": "siglip_ft_20261209-075443",
+ "tiny_siglip": false
+}
