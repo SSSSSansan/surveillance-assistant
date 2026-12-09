@@ -260,6 +260,69 @@ def _load(conn, video_id=None, t_from=None, t_to=None):
     return out
 
 
+def _try_rows(conn, sql, params=()):
+    """Как _rows, но None, если запрос не удался (например, нет таблицы person_predictions): тогда работаем как раньше."""
+    try:
+        return _rows(conn, sql, params)
+    except Exception:  # noqa: BLE001
+        if conn is not None and hasattr(conn, "rollback"):
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+        return None
+
+
+def _use_classifier(conn, video_id, method):
+    """True, если ответ берём у классификатора: CLOTHING_SOURCE=classifier или auto и для видео есть его ответы."""
+    mode = config.clothing_source()
+    if mode == "vlm":
+        return False
+    if mode == "classifier":
+        return True
+    sql, params = "SELECT COUNT(*) FROM person_predictions WHERE method = %s AND mode = 'crop'", [method]
+    if video_id:
+        sql, params = sql + " AND video_id = %s", params + [video_id]
+    rows = _try_rows(conn, sql, params)
+    return bool(rows and rows[0][0])
+
+
+def _load_classifier(conn, method, video_id=None, t_from=None, t_to=None):
+    """Срезы и люди по ответам классификатора (person_predictions) с уверенностью по полям. Время и кадр берутся
+    из snapshots, если такой срез там есть; иначе t = None (тогда фильтр по времени такой срез не пропускает)."""
+    parts, params = ["p.method = %s", "p.mode = 'crop'"], [method]
+    if video_id:
+        parts.append("p.video_id = %s")
+        params.append(video_id)
+    if t_from is not None:
+        parts.append("s.t >= %s")
+        params.append(t_from)
+    if t_to is not None:
+        parts.append("s.t <= %s")
+        params.append(t_to)
+    rows = _rows(conn,
+                 "SELECT p.video_id, p.snapshot_id, s.t, s.frame_path, s.people_count, p.person_idx, p.color, p.type, "
+                 "p.conf_color, p.conf_type FROM person_predictions p LEFT JOIN snapshots s "
+                 "ON s.video_id = p.video_id AND s.snapshot_id = p.snapshot_id WHERE " + " AND ".join(parts) +
+                 " ORDER BY p.video_id, s.t, p.snapshot_id, p.person_idx", params)
+    out, index, seen = [], {}, set()
+    for vid, sid, t, fp, cnt, idx, color, typ, cc, ct in rows:
+        if (vid, sid, idx) in seen:      # несколько вариантов промпта: берём первый ответ
+            continue
+        seen.add((vid, sid, idx))
+        if (vid, sid) not in index:
+            index[(vid, sid)] = {"video_id": vid, "snapshot_id": sid, "t": t, "frame_path": fp,
+                                 "people_count": cnt, "people": []}
+            out.append(index[(vid, sid)])
+        index[(vid, sid)]["people"].append({"person_idx": idx, "clothing_color": color, "clothing_type": typ,
+                                            "description": None, "conf_color": cc, "conf_type": ct,
+                                            "source": "classifier"})
+    for s in out:
+        if s["people_count"] is None:
+            s["people_count"] = len(s["people"])
+    return out
+
+
 def _videos(conn):
     return [r[0] for r in _rows(conn, "SELECT DISTINCT video_id FROM snapshots ORDER BY video_id")]
 
@@ -326,18 +389,35 @@ def search_by_clothing(color=None, clothing_type=None, video_id=None, t_from=Non
         video_id, err, vnote = _resolve_video(conn, video_id)
         if err:
             return {"ok": False, "error": err}
-    snaps = _load(conn, video_id, t_from, t_to)
-    matches, uncertain, undescribed, people_matched = [], 0, 0, 0
+    cls_method = config.classifier_method()
+    from_cls = _use_classifier(conn, video_id, cls_method)
+    min_conf = config.classifier_min_conf()
+    snaps = _load_classifier(conn, cls_method, video_id, t_from, t_to) if from_cls else _load(conn, video_id, t_from, t_to)
+    matches, maybe, uncertain, undescribed, people_matched, low_conf = [], [], 0, 0, 0, 0
     for s in snaps:
         if s["people_count"] > 0 and not s["people"]:
             undescribed += 1
             continue
-        hit = []
+        hit, maybe_here = [], []
         for p in s["people"]:
             color_unknown = want_color and normalize_color(p["clothing_color"] or "unknown") == "unknown"
             type_unknown = want_type and canonical_type(p["clothing_type"] or "unknown") == "unknown"
             ok_c = (not want_color) or color_matches(want_color, p["clothing_color"])
             ok_t = (not want_types) or type_matches(want_types, p["clothing_type"])
+            if from_cls:
+                # слабая уверенность по спрошенному полю: этому ответу не верим ни «да», ни «нет»
+                low_c = bool(want_color) and p.get("conf_color") is not None and p["conf_color"] < min_conf
+                low_t = bool(want_types) and p.get("conf_type") is not None and p["conf_type"] < min_conf
+                if ok_c and ok_t and not (low_c or low_t):
+                    hit.append(p)
+                elif (ok_c or low_c) and (ok_t or low_t) and (low_c or low_t):
+                    low_conf += 1
+                    uncertain += 1
+                    if ok_c and ok_t:
+                        maybe_here.append(p)
+                elif color_unknown or type_unknown:
+                    uncertain += 1
+                continue
             if ok_c and ok_t:
                 hit.append(p)
             elif color_unknown or type_unknown:
@@ -346,10 +426,19 @@ def search_by_clothing(color=None, clothing_type=None, video_id=None, t_from=Non
             people_matched += len(hit)
             matches.append({"video_id": s["video_id"], "snapshot_id": s["snapshot_id"], "t": s["t"],
                             "frame_path": s["frame_path"], "people_count": s["people_count"], "people": hit})
+        if maybe_here:
+            maybe.append({"video_id": s["video_id"], "snapshot_id": s["snapshot_id"], "t": s["t"],
+                          "frame_path": s["frame_path"], "people_count": s["people_count"], "people": maybe_here})
     res = {"ok": True, "found": bool(matches), "count": len(matches), "people_matched": people_matched,
            "matches": matches[:MAX_MATCHES], "snapshots_checked": len(snaps),
            "uncertain_people": uncertain, "snapshots_not_described": undescribed,
            "query": {"color": want_color, "clothing_type": want_type}}
+    if from_cls:
+        res.update({"method": "classifier:" + cls_method, "min_confidence": min_conf, "low_confidence_people": low_conf,
+                    "maybe_matches": maybe[:MAX_MATCHES],
+                    "sure": bool(matches) or not (uncertain or undescribed)})
+    else:
+        res["method"] = "vlm"
     if vnote:
         res["video_id_note"] = vnote
     if not snaps:

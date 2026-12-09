@@ -186,6 +186,7 @@ RULES
 - Snapshots are not linked to persons: the clothing of one particular person (person 7, track 3) cannot be determined.
 - If a tool returns ok:false, call it again without the failing argument, or report the error.
 - Use only tool results. For yes/no start with "Да"/"Нет" ("Yes"/"No"). Times are in seconds.
+- If a result has sure=false: no Да/Нет, say "Не уверен"/"Not sure" and give maybe_matches times.
 """
 
 _RE_EVENT_WORDS = re.compile(
@@ -423,12 +424,43 @@ _NO = re.compile(r"^\W*(нет|no)\b", re.IGNORECASE)
 _CYR = re.compile(r"[а-яё]", re.IGNORECASE)
 
 
+def _snap_label(m, ru):
+    """Время среза или, если его нет в базе, номер среза."""
+    t = m.get("t")
+    if isinstance(t, (int, float)):
+        return f"{t:g} " + ("с" if ru else "s")
+    return str(m.get("snapshot_id", "?"))
+
+
+def _method_note(result, ru):
+    """Какой метод дал ответ. Только для ответов классификатора; ответы VLM остаются как раньше."""
+    m = result.get("method")
+    if not (isinstance(m, str) and m.startswith("classifier:")):
+        return ""
+    name = m.split(":", 1)[1]
+    return f" Метод: классификатор ({name})." if ru else f" Method: classifier ({name})."
+
+
 def _clothing_answer(result, question):
     """Yes/no answer for a single search_by_clothing call, built from the function result (not by the model)."""
     ru = bool(_CYR.search(question))
+    note = _method_note(result, ru)
     if result.get("found"):
-        times = ", ".join(f"{m['t']:g} " + ("с" if ru else "s") for m in result.get("matches", []))
-        return f"Да. Найдено на срезах: {times}." if ru else f"Yes. Found in snapshots at: {times}."
+        times = ", ".join(_snap_label(m, ru) for m in result.get("matches", []))
+        return (f"Да. Найдено на срезах: {times}." if ru else f"Yes. Found in snapshots at: {times}.") + note
+    if result.get("sure") is False and result.get("low_confidence_people"):   # классификатору не верим: уверенность ниже порога
+        thr, maybe = result.get("min_confidence"), result.get("maybe_matches") or []
+        low = result.get("low_confidence_people", 0)
+        frames = ", ".join(_snap_label(m, ru) for m in maybe)
+        if ru:
+            ans = f"Не уверен: уверенность классификатора ниже порога {thr:g} у {low} чел."
+            if frames:
+                ans += f" Похожие люди на срезах: {frames}. Проверьте кадры."
+            return ans + note
+        ans = f"Not sure: the classifier's confidence is below the threshold {thr:g} for {low} people."
+        if frames:
+            ans += f" Similar people in snapshots: {frames}. Please check the frames."
+        return ans + note
     unc, und = result.get("uncertain_people", 0), result.get("snapshots_not_described", 0)
     if ru:
         ans = "Нет, не нашёл."
@@ -438,7 +470,7 @@ def _clothing_answer(result, question):
         ans = "No, not found."
         if unc or und:
             ans += f" But {unc} people had undetermined clothing and {und} snapshots were not described, so this is not certain."
-    return ans
+    return ans + note
 
 
 def fix_clothing_answer(answer, steps, question):
@@ -448,6 +480,8 @@ def fix_clothing_answer(answer, steps, question):
     result = steps[0].result
     if not isinstance(result, dict) or not result.get("ok") or not isinstance(result.get("found"), bool):
         return answer
+    if result.get("sure") is False and (_YES.match(answer) or _NO.match(answer)):
+        return _clothing_answer(result, question)     # «не уверен» не превращаем в Да/Нет
     contradicts = (result["found"] and _NO.match(answer)) or (not result["found"] and _YES.match(answer))
     return _clothing_answer(result, question) if contradicts else answer
 
