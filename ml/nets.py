@@ -41,7 +41,16 @@ class Backbone(nn.Module):
             if pretrained is True:
                 self.m = SiglipVisionModel.from_pretrained(siglip_id)
             elif pretrained == "config":  # настоящая архитектура, веса потом из чекпоинта (скачивается только config)
-                self.m = SiglipVisionModel(SiglipVisionConfig.from_pretrained(siglip_id))
+                try:
+                    cfg = SiglipVisionConfig.from_pretrained(siglip_id)
+                except Exception:  # noqa: BLE001  (нет доступа к Hugging Face)
+                    import os
+                    if os.environ.get("SIGLIP_OFFLINE_CONFIG") != "1":
+                        raise
+                    # без интернета: значения по умолчанию SiglipVisionConfig = google/siglip-base-patch16-224;
+                    # форму тензоров проверяет load_state_dict, числа проверяет сверка с предсказаниями сервера
+                    cfg = SiglipVisionConfig()
+                self.m = SiglipVisionModel(cfg)
             else:  # для тестов без интернета: та же архитектура, случайные веса, маленькая
                 self.m = SiglipVisionModel(SiglipVisionConfig(hidden_size=64, intermediate_size=128, num_hidden_layers=2,
                                                               num_attention_heads=2, image_size=224, patch_size=32))
