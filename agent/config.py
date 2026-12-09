@@ -35,6 +35,28 @@ def default_video_id():
     return os.environ.get("DEFAULT_VIDEO_ID", "").strip() or None
 
 
+def clothing_source():
+    """Откуда агент берёт одежду людей (env CLOTHING_SOURCE): auto (классификатор, если для видео есть его ответы в
+    person_predictions, иначе VLM-описания срезов), classifier (только классификатор) или vlm (как раньше)."""
+    v = os.environ.get("CLOTHING_SOURCE", "auto").strip().lower()
+    return v if v in ("auto", "classifier", "vlm") else "auto"
+
+
+def classifier_method():
+    """Какой метод из person_predictions считается ответом классификатора (env CLS_METHOD). По умолчанию SigLIP
+    separate (cls:siglip_ft), как решила Сания; baseline ResNet18 это cls:vanilla. Окончательный выбор после каскада."""
+    return os.environ.get("CLS_METHOD", "").strip() or "cls:siglip_ft"
+
+
+def classifier_min_conf():
+    """Порог уверенности (env CLS_MIN_CONF, 0..1, по умолчанию 0.5): ниже него классификатору не верим и отвечаем
+    «не уверен». Предварительный, уточним по таблице «точность выше и ниже порога» от Сании."""
+    try:
+        return min(1.0, max(0.0, float(os.environ.get("CLS_MIN_CONF", "0.5"))))
+    except ValueError:
+        return 0.5
+
+
 def llm_api_key():
     return os.environ.get("LLM_API_KEY", "EMPTY")
 

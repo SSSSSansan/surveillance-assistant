@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS person_predictions (
     confidence      DOUBLE PRECISION CHECK (confidence BETWEEN 0 AND 1),
     route           TEXT CHECK (route IN ('classifier', 'vlm')),   -- каскад: какой путь выбран
     cls_confidence  DOUBLE PRECISION CHECK (cls_confidence BETWEEN 0 AND 1),
+    conf_color      DOUBLE PRECISION CHECK (conf_color BETWEEN 0 AND 1),   -- уверенность по полям (классификатор)
+    conf_type       DOUBLE PRECISION CHECK (conf_type BETWEEN 0 AND 1),
+    conf_gender     DOUBLE PRECISION CHECK (conf_gender BETWEEN 0 AND 1),
     crop_path       TEXT,
     box             TEXT,                        -- JSON [x1, y1, x2, y2]
     run_id          TEXT,                        -- runs.run_id, если прогон из журнала
@@ -79,6 +82,7 @@ CREATE TABLE IF NOT EXISTS labels_gold_events (
     note              TEXT,
     source_of_truth   TEXT NOT NULL DEFAULT 'memory' CHECK (source_of_truth IN ('memory', 'video', 'both')),
     clock_offset_sec  DOUBLE PRECISION,          -- сдвиг часов камеры относительно наших, секунды
+    track_id          INTEGER CHECK (track_id >= 0),  -- необязательный, заполним на неделе 2
     PRIMARY KEY (video_id, event_id)
 );
 

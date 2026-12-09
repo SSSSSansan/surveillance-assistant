@@ -168,7 +168,50 @@ for name, patch in (("плохой цвет", {"events": [{**ev["events"][0], "c
     f.write_text(json.dumps({**ev, **patch}), encoding="utf-8")
     before = n(c, "SELECT COUNT(*) FROM labels_gold_events")
     check(f"gold-лог: {name} отклонён, в базу ничего", not s4.load_gold_events(f, c)["ok"] and n(c, "SELECT COUNT(*) FROM labels_gold_events") == before)
+ev2 = {"dataset": "kbtu", "events": [{"video_id": "kvA", "event_id": "a1", "event_type": "enter", "t_start": 1.0, "track_id": 3},
+                                     {"video_id": "kvB", "event_id": "a1", "event_type": "exit", "t_start": 2.0}]}
+f.write_text(json.dumps(ev2), encoding="utf-8")
+r = s4.load_gold_events(f, c)
+check("video_id внутри события, один event_id в разных клипах", r["ok"] and n(c, "SELECT COUNT(*) FROM labels_gold_events WHERE event_id = 'a1'") == 2, r)
+check("track_id записан, по умолчанию NULL", one(c, "SELECT track_id FROM labels_gold_events WHERE video_id = 'kvA'") == [(3,)]
+      and one(c, "SELECT track_id FROM labels_gold_events WHERE video_id = 'kvB'") == [(None,)])
+for name, patch in (("track_id дробный", {"events": [{**ev2["events"][0], "track_id": 1.5}]}),
+                    ("track_id отрицательный", {"events": [{**ev2["events"][0], "track_id": -1}]}),
+                    ("нет video_id нигде", {"events": [{k_: v_ for k_, v_ in ev2["events"][0].items() if k_ != "video_id"}]})):
+    f.write_text(json.dumps({**ev2, **patch}), encoding="utf-8")
+    check(f"gold-лог: {name} отклонён", not s4.load_gold_events(f, c)["ok"])
 check("dataset из аргумента главнее файла", s4.load_gold_events(f.with_name("ev.json"), c, dataset="kbtu") is not None)
+
+print("== предсказания классификаторов (T61) ==")
+def _row(i, **kw):
+    r = {"video_id": "vp1", "snapshot_id": "sn_0000", "person_idx": i, "crop_id": f"c{i}", "box": [1, 2, 3, 4], "color": "red",
+         "color_2": None, "type": "hoodie", "gender": "male", "confidence": 0.9, "method": "cls:vanilla", "mode": "crop",
+         "prompt_variant": "A", "conf_color": 0.9, "conf_type": 0.6, "conf_gender": 0.8, "status": "ok"}
+    r.update(kw); return r
+pf = TMP / "cls.jsonl"
+def _w(rows): pf.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+c = conn_new(); init_db.apply_all(c)
+_w([_row(0), _row(1, color="blue", conf_color=0.3), _row(2, status="error")])
+r = s4.load_predictions_file(pf, c)
+check("предсказания загружены, ошибочная строка пропущена", r["ok"] and r["rows"] == 2 and any("status" in w for w in r["warnings"]), r)
+check("уверенность по полям и box записаны", one(c, "SELECT conf_color, conf_type, conf_gender FROM person_predictions WHERE person_idx = 1") == [(0.3, 0.6, 0.8)]
+      and one(c, "SELECT dataset, prompt_variant FROM person_predictions WHERE person_idx = 0") == [("meva", "A")])
+r = s4.load_predictions_file(pf, c)
+check("повтор без дублей, с предупреждением о замене", r["ok"] and n(c, "SELECT COUNT(*) FROM person_predictions") == 2 and r["warnings"], r)
+r = s4.load_predictions_file(pf, c, method="cls:vanilla_improved")
+check("--method: второй рецепт лежит рядом, а не поверх", r["ok"] and n(c, "SELECT COUNT(*) FROM person_predictions") == 4)
+r = s4.load_predictions_file(pf, c, dataset="kbtu")
+check("dataset=kbtu: свои строки, без чужого предупреждения о замене", r["ok"] and not any("уже" in w_ for w_ in r["warnings"]) and
+      n(c, "SELECT COUNT(*) FROM person_predictions WHERE dataset = 'kbtu'") == 2, r)
+for name, rows in (("цвет не из словаря", [_row(0, color="crimson")]), ("уверенность 1.5", [_row(0, conf_type=1.5)]),
+                   ("повтор ключа", [_row(0), _row(0)]), ("person_idx -1", [_row(-1)]), ("пустой файл", [])):
+    _w(rows); before = n(c, "SELECT COUNT(*) FROM person_predictions")
+    check(f"предсказания: {name} отклонено, в базу ничего", not s4.load_predictions_file(pf, c)["ok"] and n(c, "SELECT COUNT(*) FROM person_predictions") == before)
+pf.write_text("не json", encoding="utf-8")
+check("предсказания: не JSON", not s4.load_predictions_file(pf, c)["ok"])
+check("предсказания: нет файла", not s4.load_predictions_file(TMP / "no.jsonl", c)["ok"])
+check("save_prediction принимает уверенность по полям", s4.save_prediction(c, "vp2", "sn_1", 0, "cls:x", color="red", conf_color=0.5)[0]
+      and not s4.save_prediction(c, "vp2", "sn_1", 1, "cls:x", conf_type=2)[0])
 
 print("== разметка, датасет и экспорт ==")
 c = conn_new(); init_db.apply_all(c)

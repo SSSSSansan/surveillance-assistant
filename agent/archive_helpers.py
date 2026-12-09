@@ -75,6 +75,8 @@ def collect_snapshots(steps):
         if not isinstance(res, dict) or not res.get("ok", True):
             continue
         items = list(res["matches"]) if isinstance(res.get("matches"), list) else []
+        if isinstance(res.get("maybe_matches"), list):      # T61: низкая уверенность классификатора, кадры показываем
+            items += [{**m, "uncertain": True} for m in res["maybe_matches"] if isinstance(m, dict)]
         if res.get("snapshot_id") and res.get("found"):
             items.append({k: res.get(k) for k in ("video_id", "snapshot_id", "t", "frame_path", "people_count")})
         for sn in items:

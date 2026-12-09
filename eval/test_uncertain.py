@@ -1,0 +1,149 @@
+"""Тесты T61: агент отвечает «не уверен» вместо выдуманного, когда уверенность классификатора ниже порога,
+и называет метод ответа. Только SQLite (Shim) и скриптовая модель; PostgreSQL и настоящая LLM здесь НЕ запускались.
+Запуск из корня проекта: py -m eval.test_uncertain"""
+import json, os, sqlite3, sys
+from types import SimpleNamespace
+from unittest import mock
+
+from agent import archive_helpers as ah, runner, snapshot_tools as st_
+from agent.demo_db import Shim
+from database import init_db, snapshots_loader as sl, stage4_loader as s4
+
+FAILS = 0
+V = "tv"
+M = "cls:siglip_ft"
+
+
+def check(name, cond, extra=""):
+    global FAILS
+    if not cond:
+        FAILS += 1
+    print(("OK   " if cond else "FAIL ") + name + ((" | " + str(extra)) if not cond and extra != "" else ""))
+
+
+def new_db(preds, with_snapshots=True, stage4=True):
+    c = Shim(sqlite3.connect(":memory:", check_same_thread=False))
+    sl.apply_schema(c)
+    if stage4:
+        s4.apply_stage4(c)
+    cur = c.cursor()
+    if with_snapshots:
+        for i in range(4):
+            cur.execute("INSERT INTO snapshots (video_id, snapshot_id, t, frame_path, people_count) VALUES (%s, %s, %s, %s, %s)",
+                        [V, f"sn_{i}", i * 30.0, f"frames/sn_{i}.jpg", 1])
+    c.commit(); cur.close()
+    for sid, color, typ, cc, ct in preds:
+        ok, msg = s4.save_prediction(c, V, sid, 0, M, color=color, type_=typ, conf_color=cc, conf_type=ct, confidence=cc)
+        assert ok, msg
+    return c
+
+
+MIXED = [("sn_0", "red", "hoodie", 0.95, 0.90), ("sn_1", "blue", "jacket", 0.90, 0.90),
+         ("sn_2", "red", "hoodie", 0.40, 0.90), ("sn_3", "green", "shirt", 0.30, 0.30)]
+SURE = [("sn_0", "red", "hoodie", 0.95, 0.90), ("sn_1", "blue", "jacket", 0.90, 0.90)]
+ONLY_LOW = [("sn_2", "red", "hoodie", 0.40, 0.90)]
+Q = "Был ли человек в красной толстовке?"
+
+print("== классификатор: уверенный ответ ==")
+c = new_db(MIXED)
+r = st_.search_by_clothing(color="red", clothing_type="hoodie", conn=c)
+check("красная толстовка: найдена на срезе 0, уверенные", r["found"] and [m["t"] for m in r["matches"]] == [0.0] and r["sure"] is True, r)
+check("метод в результате: классификатор", r["method"] == "classifier:cls:siglip_ft" and r["min_confidence"] == 0.5, r)
+check("слабый кадр не в matches, а в maybe_matches", [m["t"] for m in r["maybe_matches"]] == [60.0] and r["low_confidence_people"] >= 1, r)
+a = runner._clothing_answer(r, Q)
+check("ответ «Да» с методом", a.startswith("Да. Найдено на срезах: 0 с") and "Метод: классификатор (cls:siglip_ft)" in a, a)
+
+print("== классификатор: «не уверен» ==")
+c = new_db(ONLY_LOW)
+r = st_.search_by_clothing(color="red", clothing_type="hoodie", conn=c)
+check("только слабая уверенность: не найдено, не уверен", not r["found"] and r["sure"] is False and r["maybe_matches"], r)
+a = runner._clothing_answer(r, Q)
+check("ответ «Не уверен» со срезом и методом", a.startswith("Не уверен") and "60 с" in a and "Проверьте кадры" in a and "cls:siglip_ft" in a and not a.startswith(("Да", "Нет")), a)
+a_en = runner._clothing_answer(r, "Was there a person in a red hoodie?")
+check("английский вопрос: Not sure", a_en.startswith("Not sure") and "Method: classifier" in a_en, a_en)
+check("модель сказала «Нет»: заменяется на «Не уверен»",
+      runner.fix_clothing_answer("Нет, не было.", [SimpleNamespace(name="search_by_clothing", result=r)], Q).startswith("Не уверен"))
+check("модель сказала «Да»: тоже заменяется",
+      runner.fix_clothing_answer("Да, был.", [SimpleNamespace(name="search_by_clothing", result=r)], Q).startswith("Не уверен"))
+
+print("== классификатор: уверенное «нет» ==")
+c = new_db(SURE)
+r = st_.search_by_clothing(color="yellow", clothing_type="dress", conn=c)
+check("уверенное «нет»: sure=True", not r["found"] and r["sure"] is True and not r["maybe_matches"], r)
+a = runner._clothing_answer(r, "Был ли человек в жёлтом платье?")
+check("ответ «Нет, не нашёл» с методом, без «не уверен»", a.startswith("Нет, не нашёл.") and "Метод: классификатор" in a, a)
+
+print("== воспроизводимость 5 из 5 ==")
+c = new_db(MIXED)
+outs = set()
+for _ in range(5):
+    rr = st_.search_by_clothing(color="red", clothing_type="hoodie", conn=c)
+    outs.add((json.dumps(rr, sort_keys=True), runner._clothing_answer(rr, Q)))
+check("пять вызовов дают один и тот же результат и ответ", len(outs) == 1, len(outs))
+c = new_db(ONLY_LOW)
+outs = {runner._clothing_answer(st_.search_by_clothing(color="red", clothing_type="hoodie", conn=c), Q) for _ in range(5)}
+check("и «не уверен» одинаково 5 из 5", len(outs) == 1, outs)
+
+print("== порог и источник ==")
+c = new_db(MIXED)
+with mock.patch.dict(os.environ, {"CLS_MIN_CONF": "0.3"}):
+    r = st_.search_by_clothing(color="red", clothing_type="hoodie", conn=c)
+    check("порог 0.3: слабый кадр (0.4) становится уверенным", [m["t"] for m in r["matches"]] == [0.0, 60.0] and r["min_confidence"] == 0.3, r)
+with mock.patch.dict(os.environ, {"CLS_MIN_CONF": "не число"}):
+    check("плохой порог: берётся 0.5", st_.search_by_clothing(color="red", conn=c)["min_confidence"] == 0.5)
+with mock.patch.dict(os.environ, {"CLS_METHOD": "cls:vanilla"}):
+    check("другой метод без ответов в базе: auto возвращается к VLM", st_.search_by_clothing(color="red", conn=c)["method"] == "vlm")
+with mock.patch.dict(os.environ, {"CLOTHING_SOURCE": "vlm"}):
+    r = st_.search_by_clothing(color="red", conn=c)
+    check("CLOTHING_SOURCE=vlm: классификатор не используется", r["method"] == "vlm" and "maybe_matches" not in r, r)
+with mock.patch.dict(os.environ, {"CLOTHING_SOURCE": "мусор"}):
+    check("мусор в CLOTHING_SOURCE = auto", st_.search_by_clothing(color="red", conn=c)["method"].startswith("classifier:"))
+c0 = new_db([], stage4=False)
+r = st_.search_by_clothing(color="red", conn=c0)
+check("нет таблицы person_predictions: работает как раньше (VLM), без ошибки", r["ok"] and r["method"] == "vlm", r)
+c1 = new_db(MIXED)
+with mock.patch.dict(os.environ, {"CLOTHING_SOURCE": "classifier"}):
+    check("CLOTHING_SOURCE=classifier", st_.search_by_clothing(color="red", conn=c1)["method"].startswith("classifier:"))
+
+print("== срезов нет в snapshots, окна по времени ==")
+c = new_db(MIXED, with_snapshots=False)
+r = st_.search_by_clothing(color="red", clothing_type="hoodie", conn=c)
+a = runner._clothing_answer(r, Q)
+check("без времени срез назван по номеру, без падения", r["ok"] and r["found"] and "sn_0" in a, a)
+check("окно по времени без среза в snapshots ничего не находит", not st_.search_by_clothing(color="red", t_from=0, conn=c)["found"])
+c = new_db(MIXED)
+check("окно t_from=45: уверенных нет", not st_.search_by_clothing(color="red", clothing_type="hoodie", t_from=45, conn=c)["found"])
+
+print("== VLM как раньше ==")
+c = new_db([], stage4=True)
+cur = c.cursor()
+cur.execute("INSERT INTO snapshot_people (video_id, snapshot_id, person_idx, clothing_color, clothing_type) VALUES (%s, %s, 0, 'red', 'hoodie')", [V, "sn_1"])
+c.commit(); cur.close()
+r = st_.search_by_clothing(color="red", clothing_type="hoodie", conn=c)
+a = runner._clothing_answer(r, Q)
+check("VLM-ответ: метод vlm, текст как раньше (без «Метод:»)", r["method"] == "vlm" and r["found"] and "sure" not in r and a == "Да. Найдено на срезах: 30 с.", (r, a))
+
+print("== кадры и цикл агента ==")
+c = new_db(MIXED)
+r = st_.search_by_clothing(color="red", clothing_type="hoodie", conn=c)
+sn = ah.collect_snapshots([{"ok": True, **r}])
+check("кадры «не уверен» попадают в показ, помечены", any(x.get("uncertain") and x["snapshot_id"] == "sn_2" for x in sn) and any(not x.get("uncertain") for x in sn), sn)
+
+
+class Scripted:
+    def __init__(self, *msgs): self.msgs = list(msgs)
+    def chat(self, messages, tools=None): return self.msgs.pop(0)
+
+
+def call(name, args):
+    return {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": name, "arguments": args}}]}
+
+
+c = new_db(ONLY_LOW)
+res = runner.run_agent(Q, Scripted(call("search_by_clothing", '{"color": "red", "clothing_type": "hoodie"}'),
+                                   {"role": "assistant", "content": "Нет, не было."}), c)
+check("цикл агента: итоговый ответ «Не уверен» с методом", res.answer.startswith("Не уверен") and "cls:siglip_ft" in res.answer, res.answer)
+check("в системном промпте срезов есть правило sure=false", "sure=false" in runner.SNAPSHOT_PROMPT)
+
+print(f"\nИТОГО провалов: {FAILS}")
+sys.exit(1 if FAILS else 0)

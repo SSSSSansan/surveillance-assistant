@@ -7,6 +7,9 @@
     py -m database.stage4_loader models list                      # обученные модели
     py -m database.stage4_loader models add models.json           # записать модель(и) и метрики, см. register_model
     py -m database.stage4_loader models add models                # все models/*/record.json (их пишет ml/train.py)
+    py -m database.stage4_loader predictions add results/cls-vanilla__crop__A.jsonl      # ответы классификатора (T61)
+    py -m database.stage4_loader predictions add results/cls-improved__crop__A.jsonl --method cls:vanilla_improved
+    py -m database.stage4_loader predictions add results/cls-vanilla_kbtu.jsonl --dataset kbtu
     py -m database.stage4_loader events gold_events.json          # gold-лог разыгранного отрезка (T33)
 Всё сразу на чистой базе: py -m database.init_db
 
@@ -21,7 +24,9 @@
     {"video_id": "...", "dataset": "kbtu", "source_of_truth": "memory", "clock_offset_sec": 12.5,
      "events": [{"event_id": "g001", "event_type": "enter", "t_start": 12.0, "t_end": 14.0,
                  "actor_desc": "student in a red hoodie", "clothing_color": "red", "clothing_type": "hoodie",
-                 "object_desc": null, "zone_id": "door", "note": null}]}
+                 "object_desc": null, "zone_id": "door", "note": null, "track_id": null}]}
+    video_id можно задать и внутри события (если в логе несколько клипов): он главнее верхнего.
+    track_id необязательный (пока null, заполним на неделе 2).
 """
 import argparse
 import json
@@ -63,6 +68,10 @@ NEW_COLUMNS = [
     ("snapshot_people", "route", "TEXT CHECK (route IN ('classifier', 'vlm'))"),
     ("snapshot_people", "cls_confidence", "DOUBLE PRECISION CHECK (cls_confidence BETWEEN 0 AND 1)"),
     ("snapshot_people", "track_id", "INTEGER"),
+    ("labels_gold_events", "track_id", "INTEGER CHECK (track_id >= 0)"),
+    ("person_predictions", "conf_color", "DOUBLE PRECISION CHECK (conf_color BETWEEN 0 AND 1)"),
+    ("person_predictions", "conf_type", "DOUBLE PRECISION CHECK (conf_type BETWEEN 0 AND 1)"),
+    ("person_predictions", "conf_gender", "DOUBLE PRECISION CHECK (conf_gender BETWEEN 0 AND 1)"),
 ]
 
 
@@ -274,7 +283,8 @@ def load_models_file(path, conn=None):
 
 def save_prediction(conn, video_id, snapshot_id, person_idx, method, mode="crop", prompt_variant="", dataset="meva",
                     color=None, color_2=None, type_=None, gender=None, confidence=None, route=None,
-                    cls_confidence=None, crop_path=None, box=None, run_id=None, model_id=None):
+                    cls_confidence=None, crop_path=None, box=None, run_id=None, model_id=None,
+                    conf_color=None, conf_type=None, conf_gender=None):
     """Один ответ одного метода по одному человеку. Разные method/mode/prompt_variant не конфликтуют."""
     if not (_str(video_id) and _str(snapshot_id) and _str(method)):
         return False, "нужны video_id, snapshot_id, method"
@@ -286,23 +296,26 @@ def save_prediction(conn, video_id, snapshot_id, person_idx, method, mode="crop"
                                ("gender", gender, GENDERS), ("route", route, ROUTES)):
         if val is not None and val not in allowed:
             return False, f"{name} {val!r} не из словаря"
-    for name, val in (("confidence", confidence), ("cls_confidence", cls_confidence)):
+    for name, val in (("confidence", confidence), ("cls_confidence", cls_confidence), ("conf_color", conf_color),
+                      ("conf_type", conf_type), ("conf_gender", conf_gender)):
         if val is not None and not (_num(val) and 0 <= val <= 1):
             return False, f"{name}: число от 0 до 1, получено {val!r}"
     cur = conn.cursor()
     try:
         cur.execute(
             "INSERT INTO person_predictions (video_id, snapshot_id, person_idx, method, mode, prompt_variant, dataset, "
-            "color, color_2, type, gender, confidence, route, cls_confidence, crop_path, box, run_id, model_id, created_at) "
-            "VALUES (" + ", ".join(["%s"] * 19) + ") ON CONFLICT (video_id, snapshot_id, person_idx, method, mode, "
+            "color, color_2, type, gender, confidence, route, cls_confidence, crop_path, box, run_id, model_id, created_at, "
+            "conf_color, conf_type, conf_gender) VALUES (" + ", ".join(["%s"] * 22) + ") ON CONFLICT (video_id, snapshot_id, person_idx, method, mode, "
             "prompt_variant) DO UPDATE SET dataset = excluded.dataset, color = excluded.color, "
             "color_2 = excluded.color_2, type = excluded.type, gender = excluded.gender, "
             "confidence = excluded.confidence, route = excluded.route, cls_confidence = excluded.cls_confidence, "
             "crop_path = excluded.crop_path, box = excluded.box, run_id = excluded.run_id, "
-            "model_id = excluded.model_id, created_at = excluded.created_at",
+            "model_id = excluded.model_id, created_at = excluded.created_at, conf_color = excluded.conf_color, "
+            "conf_type = excluded.conf_type, conf_gender = excluded.conf_gender",
             [video_id, snapshot_id, int(person_idx), method, mode or "crop", prompt_variant or "", dataset, color,
              color_2, type_, gender, confidence, route, cls_confidence, crop_path,
-             None if box is None else json.dumps(box), run_id, model_id, _now()])
+             None if box is None else json.dumps(box), run_id, model_id, _now(), conf_color, conf_type,
+             conf_gender])
         conn.commit()
         return True, "сохранено"
     except Exception as ex:  # noqa: BLE001
@@ -417,7 +430,7 @@ def load_gold_events(path, conn=None, dataset=None):
     ds = dataset or data.get("dataset") or "kbtu"
     src = data.get("source_of_truth") or "memory"
     off = data.get("clock_offset_sec")
-    if not _str(video):
+    if video is not None and not _str(video):
         rep["errors"].append(f"video_id: нужна непустая строка, получено {video!r}")
     if ds not in DATASETS:
         rep["errors"].append(f"dataset {ds!r}: допустимо {', '.join(DATASETS)}")
@@ -431,6 +444,12 @@ def load_gold_events(path, conn=None, dataset=None):
         if not isinstance(e, dict):
             rep["errors"].append(f"{w}: нужен объект")
             continue
+        ev_video = e.get("video_id", video)
+        if not _str(ev_video):
+            rep["errors"].append(f"{w}: video_id: нужна непустая строка (в событии или в корне файла), получено {ev_video!r}")
+        tid = e.get("track_id")
+        if tid is not None and not (_num(tid) and tid == int(tid) and tid >= 0):
+            rep["errors"].append(f"{w}: track_id: целое >= 0 или null, получено {tid!r}")
         for k in ("event_id", "event_type"):
             if not _str(e.get(k)):
                 rep["errors"].append(f"{w}: {k}: нужна непустая строка, получено {e.get(k)!r}")
@@ -443,26 +462,122 @@ def load_gold_events(path, conn=None, dataset=None):
             if e.get(k) is not None and e[k] not in allowed:
                 rep["errors"].append(f"{w}: {k} {e[k]!r} не из словаря")
         if _str(e.get("event_id")):
-            if e["event_id"] in seen:
+            if (ev_video, e["event_id"]) in seen:
                 rep["errors"].append(f"{w}: повтор event_id {e['event_id']}")
-            seen.add(e["event_id"])
+            seen.add((ev_video, e["event_id"]))
         rows.append(e)
     if rep["errors"]:
         return rep
     own = conn is None
     conn = conn if conn is not None else tools._connect()
     st = [("INSERT INTO labels_gold_events (video_id, event_id, dataset, event_type, t_start, t_end, actor_desc, "
-           "clothing_color, clothing_type, object_desc, zone_id, note, source_of_truth, clock_offset_sec) VALUES ("
-           + ", ".join(["%s"] * 14) + ") ON CONFLICT (video_id, event_id) DO UPDATE SET dataset = excluded.dataset, "
+           "clothing_color, clothing_type, object_desc, zone_id, note, source_of_truth, clock_offset_sec, track_id) VALUES ("
+           + ", ".join(["%s"] * 15) + ") ON CONFLICT (video_id, event_id) DO UPDATE SET dataset = excluded.dataset, "
            "event_type = excluded.event_type, t_start = excluded.t_start, t_end = excluded.t_end, "
            "actor_desc = excluded.actor_desc, clothing_color = excluded.clothing_color, "
            "clothing_type = excluded.clothing_type, object_desc = excluded.object_desc, zone_id = excluded.zone_id, "
            "note = excluded.note, source_of_truth = excluded.source_of_truth, "
-           "clock_offset_sec = excluded.clock_offset_sec",
-           [video, e["event_id"], ds, e["event_type"], e["t_start"], e.get("t_end"), e.get("actor_desc"),
+           "clock_offset_sec = excluded.clock_offset_sec, track_id = excluded.track_id",
+           [e.get("video_id", video), e["event_id"], ds, e["event_type"], e["t_start"], e.get("t_end"), e.get("actor_desc"),
             e.get("clothing_color"), e.get("clothing_type"), e.get("object_desc"), e.get("zone_id"), e.get("note"),
-            src, off]) for e in rows]
+            src, off, e.get("track_id")]) for e in rows]
     rep["rows"] = len(rows)
+    return _write(conn, own, rep, st)
+
+
+# ---------- предсказания классификаторов (results/cls-*.jsonl от Арай и SigLIP) ----------
+
+def load_predictions_file(path, conn=None, dataset=None, method=None, model_id=None):
+    """JSONL с ответами классификатора (по строке на человека) -> person_predictions. Всё или ничего; повтор не дублирует.
+    method из файла можно заменить аргументом: у baseline и improved от Арай он одинаковый (cls:vanilla), и без замены
+    они затрут друг друга. dataset в JSONL нет, по умолчанию meva (для КБТУ указать dataset=kbtu).
+    Строки не со status=ok пропускаются."""
+    rep = {"ok": False, "kind": "predictions", "file": str(path), "errors": [], "warnings": []}
+    try:
+        lines = [ln for ln in Path(path).read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
+    except OSError as e:
+        rep["errors"].append(f"не удалось прочитать {path}: {e}")
+        return rep
+    ds = dataset or "meva"
+    if ds not in DATASETS:
+        rep["errors"].append(f"dataset {ds!r}: допустимо {', '.join(DATASETS)}")
+        return rep
+    if method is not None and not _str(method):
+        rep["errors"].append("method: непустая строка")
+        return rep
+    rows, seen, skipped = [], set(), 0
+    for i, ln in enumerate(lines, 1):
+        w = f"строка {i}"
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            rep["errors"].append(f"{w}: не JSON")
+            continue
+        if not isinstance(r, dict):
+            rep["errors"].append(f"{w}: нужен объект")
+            continue
+        if r.get("status", "ok") != "ok":
+            skipped += 1
+            continue
+        m = method or r.get("method")
+        pi = r.get("person_idx")
+        if not (_str(r.get("video_id")) and _str(r.get("snapshot_id")) and _str(m)):
+            rep["errors"].append(f"{w}: нужны video_id, snapshot_id, method")
+            continue
+        if not (_num(pi) and pi == int(pi) and pi >= 0):
+            rep["errors"].append(f"{w}: person_idx: целое >= 0, получено {pi!r}")
+            continue
+        bad = False
+        for name, allowed in (("color", COLORS), ("color_2", COLORS), ("type", TYPES), ("gender", GENDERS)):
+            if r.get(name) is not None and r[name] not in allowed:
+                rep["errors"].append(f"{w}: {name} {r[name]!r} не из словаря")
+                bad = True
+        for name in ("confidence", "conf_color", "conf_type", "conf_gender"):
+            v = r.get(name)
+            if v is not None and not (_num(v) and 0 <= v <= 1):
+                rep["errors"].append(f"{w}: {name}: число от 0 до 1, получено {v!r}")
+                bad = True
+        if bad:
+            continue
+        key = (r["video_id"], r["snapshot_id"], int(pi), m, r.get("mode") or "crop", r.get("prompt_variant") or "")
+        if key in seen:
+            rep["errors"].append(f"{w}: повтор ключа {key[:3]}")
+            continue
+        seen.add(key)
+        rows.append((key, r))
+    if not rows and not rep["errors"]:
+        rep["errors"].append("в файле нет подходящих строк")
+    if rep["errors"]:
+        return rep
+    if skipped:
+        rep["warnings"].append(f"пропущено строк со status != ok: {skipped}")
+    own = conn is None
+    conn = conn if conn is not None else tools._connect()
+    try:
+        m0, mode0, pv0 = rows[0][0][3:]
+        before = _fetch(conn, "SELECT COUNT(*) FROM person_predictions WHERE method = %s AND mode = %s AND prompt_variant = %s "
+                        "AND dataset = %s", [m0, mode0, pv0, ds])[0][0]
+        if before:
+            rep["warnings"].append(f"в базе уже {before} строк метода {m0!r} ({ds}): строки с тем же ключом будут заменены "
+                                   f"(для другого рецепта задайте --method)")
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+    now = _now()
+    st = []
+    for key, r in rows:
+        st.append(("INSERT INTO person_predictions (video_id, snapshot_id, person_idx, method, mode, prompt_variant, dataset, "
+                   "color, color_2, type, gender, confidence, box, model_id, created_at, conf_color, conf_type, conf_gender) "
+                   "VALUES (" + ", ".join(["%s"] * 18) + ") ON CONFLICT (video_id, snapshot_id, person_idx, method, mode, "
+                   "prompt_variant) DO UPDATE SET dataset = excluded.dataset, color = excluded.color, "
+                   "color_2 = excluded.color_2, type = excluded.type, gender = excluded.gender, "
+                   "confidence = excluded.confidence, box = excluded.box, model_id = excluded.model_id, "
+                   "created_at = excluded.created_at, conf_color = excluded.conf_color, conf_type = excluded.conf_type, "
+                   "conf_gender = excluded.conf_gender",
+                   [*key, ds, r.get("color"), r.get("color_2"), r.get("type"), r.get("gender"), r.get("confidence"),
+                    None if r.get("box") is None else json.dumps(r["box"]), model_id, now,
+                    r.get("conf_color"), r.get("conf_type"), r.get("conf_gender")]))
+    rep["rows"] = len(rows)
+    rep["method"] = rows[0][0][3]
     return _write(conn, own, rep, st)
 
 
@@ -488,6 +603,12 @@ def main(argv=None):
     m = sub.add_parser("models", help="модели: list или add <файл.json>")
     m.add_argument("action", choices=["list", "add"])
     m.add_argument("file", nargs="*")
+    pr = sub.add_parser("predictions", help="предсказания классификаторов: add <cls-*.jsonl>")
+    pr.add_argument("action", choices=["add"])
+    pr.add_argument("file", nargs="+")
+    pr.add_argument("--dataset", choices=DATASETS, default=None, help="по умолчанию meva; для КБТУ kbtu")
+    pr.add_argument("--method", default=None, help="заменить method из файла (например cls:vanilla_improved)")
+    pr.add_argument("--model-id", default=None)
     e = sub.add_parser("events", help="gold-лог: gold_events.json")
     e.add_argument("file", nargs="+")
     e.add_argument("--dataset", choices=DATASETS, default=None)
@@ -515,6 +636,11 @@ def main(argv=None):
                     res = load_models_file(f)
                     print(json.dumps(res, ensure_ascii=False, indent=2))
                     bad = bad or not res["ok"]
+        elif a.cmd == "predictions":
+            for f in expand_files(a.file):
+                res = load_predictions_file(f, dataset=a.dataset, method=a.method, model_id=a.model_id)
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                bad = bad or not res["ok"]
         elif a.cmd == "events":
             for f in a.file:
                 res = load_gold_events(f, dataset=a.dataset)
