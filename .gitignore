@@ -70,3 +70,15 @@ __pycache__/
 
 # KBTU predictions — pending approval
 /results/cls-vanilla_kbtu*
+
+# Локальные базы (разметка КБТУ и др.): только локально
+*.db
+*.sqlite
+*.sqlite3
+
+# КБТУ: предсказания классификаторов на кропах КБТУ (только локально, пока нет подтверждения разрешения)
+/results/cls-*_kbtu*
+/results/preds_*kbtu*
+
+# резервные копии
+*.bak
