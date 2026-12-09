@@ -1,0 +1,9 @@
+gold\pred,coat,hoodie,jacket,shirt,sweater,t-shirt,unknown,vest
+coat,9,2,17,0,0,0,0,0
+hoodie,0,0,6,0,7,0,0,1
+jacket,13,18,126,1,8,1,0,3
+shirt,3,0,9,3,5,0,0,0
+sweater,3,0,24,0,23,0,0,0
+t-shirt,0,0,10,0,1,0,0,0
+unknown,0,0,1,0,1,0,0,0
+vest,0,0,0,0,0,0,0,0
