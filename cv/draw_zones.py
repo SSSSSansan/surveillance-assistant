@@ -25,7 +25,8 @@ def on_click(event, x, y, *_):
         pts.append([x, y])
 
 
-cv2.namedWindow("zones")
+cv2.namedWindow("zones", cv2.WINDOW_NORMAL)
+cv2.resizeWindow("zones", 1200, 700)
 cv2.setMouseCallback("zones", on_click)
 while True:
     img = frame.copy()
