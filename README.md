@@ -162,7 +162,15 @@ Verified on PostgreSQL 16 on real MEVA data (14.12.2026, clean database `surveil
 `cv/events.json`, `vlm/events_with_vlm.json`, `vlm/snapshots_vlm.json`, embeddings, `models/*/record.json`, the
 three gold people CSV files and classifier predictions (`stage4_loader predictions add`, MEVA and KBTU).
 
-Not verified on PostgreSQL yet: the other agent tools and running the agent end to end with an LLM.
+Verified end to end with an LLM (16.12.2026, `qwen2.5-7b-32k` in Ollama, database `surveillance_demo` with MEVA and
+KBTU data, `py -m streamlit run agent/app.py`): `search_by_clothing` (classifier and VLM modes), `count_people_at`,
+`count_events` and `query_events`, out-of-scope questions. Questions, expected answers from gold, actual answers,
+tool calls and three repeats of key questions: `eval/t47_questions.csv`. Re-import does not create duplicates
+(row counts checked before and after loading again). Known limits seen in this run: people counts come from detector
+boxes and miss people in the background; CV adds extra enter/exit events; the classifier often answers
+"not sure" because of `CLS_MIN_CONF=0.5`.
+
+Not verified on PostgreSQL yet: `get_track_timeline`, `get_event_details`, `search_descriptions`.
 
 ### Tests
 
