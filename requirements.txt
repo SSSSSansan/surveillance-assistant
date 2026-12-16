@@ -1,0 +1,9 @@
+# Приложение: агент, загрузчики базы, Streamlit UI и тесты (py -m eval.run_tests).
+# Версии зафиксированы по рабочему окружению 16.12.2026 (Python 3.12.1, Windows).
+# CV (YOLO, трекинг): cv/requirements.txt. Обучение классификаторов: ml/requirements.txt.
+# Поиск по VLM-описаниям моделью BGE-M3: requirements-search.txt (тянет torch, большой).
+streamlit==1.66.1
+pandas==2.3.2
+pillow==11.3.0
+psycopg2-binary==2.9.13
+pytest==9.2.0
