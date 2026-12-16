@@ -119,6 +119,23 @@ check("setup_page: настройки возвращаются", (s.base_url, s.
 check("настройки имеют общие ключи виджетов (значения живут между страницами)",
       {c.kwargs.get("key") for c in st.text_input.call_args_list} == {"cfg_base_url", "cfg_model", "cfg_clips"}
       and st.selectbox.call_args.kwargs["key"] == "cfg_db")
+_old_url = os.environ.pop("DATABASE_URL", None)
+st = make_st()
+ui_theme.render_settings(st)
+check("база по умолчанию без DATABASE_URL: демо", st.selectbox.call_args.kwargs["index"] == 0)
+os.environ["DATABASE_URL"] = "postgresql://u@localhost/x"
+st = make_st()
+ui_theme.render_settings(st)
+check("база по умолчанию при DATABASE_URL: PostgreSQL", st.selectbox.call_args.kwargs["index"] == 1)
+st = make_st()
+st.session_state["_db_mode"] = ui_theme.DEMO
+ui_theme.render_settings(st)
+check("выбор базы сохраняется при переходе на другую страницу", st.selectbox.call_args.kwargs["index"] == 0
+      and st.session_state["_db_mode"] == ui_theme.DEMO)
+if _old_url is None:
+    os.environ.pop("DATABASE_URL", None)
+else:
+    os.environ["DATABASE_URL"] = _old_url
 check("демо-база одна на процесс и содержит срезы", ui_theme.demo_conn() is ui_theme.demo_conn()
       and st_.get_snapshot_summary(conn=ui_theme.demo_conn())["snapshots_count"] == 10)
 from agent import config as cfg_

@@ -208,7 +208,12 @@ def render_settings(st):
     with st.expander("Connection settings"):
         base_url = st.text_input("LLM: endpoint (OpenAI-compatible API)", value=config.llm_base_url(), key="cfg_base_url")
         model = st.text_input("LLM: model", value=config.llm_model(), key="cfg_model")
-        db_mode = st.selectbox("Database", [DEMO, PG], key="cfg_db")
+        # Streamlit drops a widget's value when the page that drew it is left, so the choice is kept under
+        # another key and restored through index. Default: PostgreSQL when DATABASE_URL is set.
+        options = [DEMO, PG]
+        kept = st.session_state.get("_db_mode") or (PG if os.environ.get("DATABASE_URL") else DEMO)
+        db_mode = st.selectbox("Database", options, index=options.index(kept) if kept in options else 0, key="cfg_db")
+        st.session_state["_db_mode"] = db_mode
         clips_root = st.text_input("Folder with clips and frames", value=str(config.clips_root()), key="cfg_clips")
     return Settings(base_url=base_url, model=model, db_mode=db_mode, clips_root=clips_root)
 
