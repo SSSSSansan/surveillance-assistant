@@ -2,3 +2,4 @@ ultralytics
 opencv-python
 numpy
 pyyaml
+lap==0.5.14

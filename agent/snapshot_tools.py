@@ -327,6 +327,19 @@ def _videos(conn):
     return [r[0] for r in _rows(conn, "SELECT DISTINCT video_id FROM snapshots ORDER BY video_id")]
 
 
+NO_SNAPSHOTS_NOTE = "has no snapshots (no frames, no times)"
+
+
+def _known_without_snapshots(conn, video_id):
+    """Видео есть в базе (ответы классификатора или CV-события), но срезов у него нет. Такое видео не подменяем
+    другим: иначе вопрос про один датасет получает ответ и кадры из другого."""
+    for table in ("person_predictions", "videos"):
+        rows = _try_rows(conn, f"SELECT 1 FROM {table} WHERE video_id = %s LIMIT 1", [video_id])
+        if rows:
+            return True
+    return False
+
+
 def _unknown_video(video_id, vids):
     avail = ", ".join(vids) if vids else "(archive is empty)"
     return (f"unknown video_id '{video_id}'; available video ids: {avail}. "
@@ -343,6 +356,8 @@ def _resolve_video(conn, video_id):
     if video_id:
         if video_id in vids:
             return video_id, None, None
+        if _known_without_snapshots(conn, video_id):
+            return video_id, None, f"video_id '{video_id}' {NO_SNAPSHOTS_NOTE}"
         if len(vids) == 1:
             return vids[0], None, (f"video_id '{video_id}' not found; used the only video in the archive: {vids[0]}")
         default = config.default_video_id()
@@ -441,7 +456,11 @@ def search_by_clothing(color=None, clothing_type=None, video_id=None, t_from=Non
         res["method"] = "vlm"
     if vnote:
         res["video_id_note"] = vnote
-    if not snaps:
+    if not snaps and vnote and NO_SNAPSHOTS_NOTE in vnote:
+        res["sure"] = False
+        res["note"] = ("no clothing data for this video with the current source: the answer is 'not enough data', "
+                       "not 'No'")
+    elif not snaps:
         res["note"] = "no snapshots in the archive for this filter: the answer is 'not found'"
     elif not matches and (uncertain or undescribed):
         res["note"] = (f"not found among described people; {uncertain} people had unknown clothing and "

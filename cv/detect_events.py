@@ -46,7 +46,26 @@ def segments(points, poly, gap):
     return segs
 
 
-def detect(tracks, zones, dwell=3.0, gap=1.0, min_stay=0.5, edge=1.0):
+def candidate_windows(s, e, mode="first", window=8.0, step=4.0):
+    """Full dwell coverage, without using gold. Default reproduces old behavior."""
+    if mode == "first":
+        return [(s, max(min(e, s + 8.0), s + 2.0))]
+    if mode == "full":
+        return [(s, e)]
+    if not 0 < step <= window:
+        raise ValueError("require 0 < step <= window")
+    out = []
+    t = s
+    while True:
+        end = min(e, t + window)
+        out.append((t, end))
+        if end >= e:
+            return out
+        t += step
+
+
+def detect(tracks, zones, dwell=3.0, gap=1.0, min_stay=0.5, edge=1.0,
+           candidate_mode="first", candidate_window=8.0, candidate_step=4.0):
     found = []  # (type, track_id, zone_id, t_start, t_end)
     for tr in tracks:
         pts = sorted(tr["points"], key=lambda p: p["t"])
@@ -72,7 +91,8 @@ def detect(tracks, zones, dwell=3.0, gap=1.0, min_stay=0.5, edge=1.0):
                 if dur >= dwell:
                     found.append(("dwell_in_zone", tid, zid, s, e))
                     if z["kind"] == "object":
-                        found.append(("pickup_or_put_candidate", tid, zid, s, max(min(e, s + 8.0), s + 2.0)))
+                        for w0, w1 in candidate_windows(s, e, candidate_mode, candidate_window, candidate_step):
+                            found.append(("pickup_or_put_candidate", tid, zid, w0, w1))
     found.sort(key=lambda x: x[3])
     return found
 
@@ -105,16 +125,23 @@ if __name__ == "__main__":
     p.add_argument("--gap", type=float, default=1.0, help="пропуск, при котором зона не считается покинутой")
     p.add_argument("--min-stay", type=float, default=0.5, help="минимум секунд в зоне, чтобы считать заход")
     p.add_argument("--edge", type=float, default=1.0, help="допуск у начала/конца трека для enter/exit")
+    p.add_argument("--candidate-mode", choices=["first", "full", "windows"], default="first")
+    p.add_argument("--candidate-window", type=float, default=8.0)
+    p.add_argument("--candidate-step", type=float, default=4.0)
+    p.add_argument("--no-clips", action="store_true", help="export intervals only; do not decode video")
     a = p.parse_args()
+    import math
+    if not (math.isfinite(a.candidate_step) and math.isfinite(a.candidate_window) and 0 < a.candidate_step <= a.candidate_window):
+        p.error("require finite 0 < candidate-step <= candidate-window")
 
     import json
     T = load_tracks(a.tracks)
     Z = json.load(open(a.zones, encoding="utf-8"))["zones"]
     os.makedirs(a.clips_dir, exist_ok=True)
     events = []
-    for i, (typ, tid, zid, t0, t1) in enumerate(detect(T["tracks"], Z, dwell=a.dwell, gap=a.gap, min_stay=a.min_stay, edge=a.edge)):
+    for i, (typ, tid, zid, t0, t1) in enumerate(detect(T["tracks"], Z, dwell=a.dwell, gap=a.gap, min_stay=a.min_stay, edge=a.edge, candidate_mode=a.candidate_mode, candidate_window=a.candidate_window, candidate_step=a.candidate_step)):
         clip = None
-        if typ == "pickup_or_put_candidate":
+        if typ == "pickup_or_put_candidate" and not a.no_clips:
             clip = os.path.join(a.clips_dir, f"cv_{i:04d}.mp4")
             cut_clip(a.video, t0, t1, clip)
         events.append(make_event(i, typ, tid, zid, t0, t1, clip_path=clip,

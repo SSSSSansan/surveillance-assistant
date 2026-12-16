@@ -1,0 +1,4 @@
+# Необязательно: эмбеддинги BGE-M3 для search_descriptions и py -m database.loader embed.
+# Без этого пакета поиск по описаниям работает только с тестовым эмбеддером (EMBEDDER=hashing).
+-r requirements.txt
+sentence-transformers==6.2.0

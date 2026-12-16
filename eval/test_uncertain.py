@@ -145,5 +145,26 @@ res = runner.run_agent(Q, Scripted(call("search_by_clothing", '{"color": "red", 
 check("цикл агента: итоговый ответ «Не уверен» с методом", res.answer.startswith("Не уверен") and "cls:siglip_ft" in res.answer, res.answer)
 check("в системном промпте срезов есть правило sure=false", "sure=false" in runner.SNAPSHOT_PROMPT)
 
+print("== видео без срезов не подменяется другим (КБТУ при срезах только MEVA) ==")
+K = "kb1"
+c = new_db(MIXED)                      # срезы и предсказания только у V
+ok, msg = s4.save_prediction(c, K, "sn_0", 0, M, color="red", type_="hoodie", conf_color=0.95, conf_type=0.9, confidence=0.95)
+assert ok, msg
+r = st_.search_by_clothing(color="red", clothing_type="hoodie", video_id=K, conn=c)
+check("видео с предсказаниями, но без срезов: ищем в нём, не в единственном видео со срезами",
+      r["ok"] and r["found"] and all(m["video_id"] == K for m in r["matches"]) and "only video" not in r.get("video_id_note", ""), r)
+check("у такого видео нет кадра и времени", r["matches"] and r["matches"][0]["frame_path"] is None and r["matches"][0]["t"] is None, r)
+with mock.patch.dict(os.environ, {"CLOTHING_SOURCE": "vlm"}):
+    r = st_.search_by_clothing(color="red", video_id=K, conn=c)
+    check("VLM-источник и нет срезов: не «нет», а «данных недостаточно»", r["ok"] and not r["found"] and r["sure"] is False, r)
+    a = runner._clothing_answer(r, Q)
+    check("ответ: «Недостаточно данных»", a.startswith("Недостаточно данных"), a)
+r = st_.search_by_clothing(color="red", video_id="выдумка", conn=c)
+check("выдуманный video_id при одном видео: подмена остаётся, с пометкой", r["ok"] and "only video" in r["video_id_note"], r)
+a = runner._clothing_answer(r, "Был ли человек в красном на видео выдумка?")
+check("видео названо в вопросе и подменено: об этом сказано в ответе",
+      a.startswith("Спрошенного видео нет в архиве срезов, ответ по видео tv."), a)
+check("видео выдумала модель (в вопросе его нет): ответ без пометки", not runner._clothing_answer(r, Q).startswith("Спрошенного"))
+
 print(f"\nИТОГО провалов: {FAILS}")
 sys.exit(1 if FAILS else 0)
