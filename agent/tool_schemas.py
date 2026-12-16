@@ -311,6 +311,25 @@ def call_tool(name, arguments, conn=None, embedder=None):
     if name == "search_descriptions" and embedder is not None:
         kwargs["embedder"] = embedder
 
+    # Модель иногда передаёт несколько типов списком ["pick_up", "put_down"]. Функция принимает строку,
+    # поэтому вызываем её по каждому типу и складываем результаты.
+    if name in ("query_events", "count_events") and isinstance(kwargs.get("event_type"), (list, tuple)):
+        types = [t for t in kwargs["event_type"] if t]
+        if not types or not all(isinstance(t, str) for t in types):
+            return {"ok": False, "error": "event_type: нужна строка или список строк"}
+        parts = []
+        for t in dict.fromkeys(types):
+            r = call_tool(name, dict(arguments, event_type=t), conn=conn, embedder=embedder)
+            if not isinstance(r, dict) or not r.get("ok"):
+                return r
+            parts.append(r)
+        merged = {k: v for k, v in parts[0].items() if k not in ("count", "events")}
+        merged["event_types"] = list(dict.fromkeys(types))
+        merged["count"] = sum(p.get("count", 0) for p in parts)
+        if name == "query_events":
+            merged["events"] = [e for p in parts for e in p.get("events", [])]
+        return merged
+
     try:
         result = TOOL_FUNCS[name](conn=conn, **kwargs)
         json.dumps(result)

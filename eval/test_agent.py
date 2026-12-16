@@ -139,13 +139,13 @@ check("несколько вызовов в одном сообщении: об�
 
 c = Scripted(call("count_events", "{не json"), ans("не получилось"))
 r = runner.run_agent("вопрос", c, conn)
-check("битый JSON аргументов: ошибка возвращена модели, цикл продолжается",
-      r.answer == "не получилось" and json.loads(c.seen[1][3]["content"])["ok"] is False and r.error is None)
+check("битый JSON аргументов: ошибка возвращена модели, цикл продолжается; ответ без данных не показан",
+      r.answer.startswith("Не удалось получить данные") and json.loads(c.seen[1][3]["content"])["ok"] is False and r.error is None)
 
 c = Scripted(call("rm_rf", "{}"), ans("ок"))
 r = runner.run_agent("вопрос", c, conn)
-check("неизвестная функция от модели: ошибка модели, цикл продолжается",
-      r.answer == "ок" and "неизвестная функция" in json.loads(c.seen[1][3]["content"])["error"])
+check("неизвестная функция от модели: ошибка модели, цикл продолжается; ответ без данных не показан",
+      r.answer.startswith("Не удалось получить данные") and "неизвестная функция" in json.loads(c.seen[1][3]["content"])["error"])
 
 c = Scripted(*[call("count_events", "{}", f"c{i}") for i in range(10)])
 r = runner.run_agent("вопрос", c, conn, max_steps=3)
@@ -344,6 +344,39 @@ with tempfile.TemporaryDirectory() as d:
         "directory instead of file -> None",
         sp("clips") is None
     )
+
+
+print("== event_type списком и ответ при ошибках функций (T47, вопрос t47_13) ==")
+from agent import tool_schemas as ts_
+r1 = ts_.call_tool("count_events", {"event_type": ["pick_up", "put_down"]}, conn=conn)
+check("count_events: список типов -> сумма по типам", r1.get("ok") and r1["count"] == 2
+      and r1["event_types"] == ["pick_up", "put_down"], r1)
+r2 = ts_.call_tool("query_events", {"event_type": ["pick_up", "put_down"]}, conn=conn)
+check("query_events: список типов -> события обоих типов", r2.get("ok") and r2["count"] == 2
+      and {e["event_type"] for e in r2["events"]} == {"pick_up", "put_down"}, r2)
+r3 = ts_.call_tool("count_events", {"event_type": [1, 2]}, conn=conn)
+check("список не из строк -> ошибка", r3.get("ok") is False, r3)
+
+c = Scripted(call("query_events", '{"event_type": "no_such_type"}'), ans("Да, были моменты взятия"))
+r = runner.run_agent("Были ли моменты взятия предмета у стола?", c, conn)
+check("все функции с ошибкой -> «Да» модели не показываем",
+      r.answer.startswith("Не удалось получить данные") and "Да, были" not in r.answer, r.answer)
+c = Scripted(call("query_events", '{"event_type": "no_such_type"}', "c1"),
+             call("count_events", '{"event_type": "pick_up"}', "c2"), ans("Да, 2 раза"))
+r = runner.run_agent("Были ли моменты взятия предмета?", c, conn)
+check("ошибка, затем успешный вызов -> ответ модели остаётся", r.answer == "Да, 2 раза", r.answer)
+
+print("== ноль подтверждённых событий при непроверенных кандидатах (T47, t47_13) ==")
+c = Scripted(call("query_events", '{"event_type": ["pick_up", "put_down"], "t_from": 200}'), ans("Нет, не было"))
+r = runner.run_agent("Были ли моменты взятия предмета после 200 секунды?", c, conn)
+check("0 подтверждённых + 2 непроверенных -> «подтверждённых не найдено», не «не было»",
+      r.answer.startswith("Подтверждённых событий не найдено") and "2" in r.answer and "Нет, не было" not in r.answer, r.answer)
+c = Scripted(call("count_events", '{"event_type": "enter", "t_from": 1000}'), ans("Нет, входов не было"))
+r = runner.run_agent("Входил ли кто-то после 1000 секунды?", c, conn)
+check("0 событий и кандидатов нет -> обычное «нет»", r.answer.startswith("Нет") and "Подтверждённых" not in r.answer, r.answer)
+c = Scripted(call("count_events", '{"event_type": "pick_up"}'), ans("Да, 1 раз"))
+r = runner.run_agent("Брал ли кто-то предмет?", c, conn)
+check("подтверждённые события есть -> обычное «да»", r.answer.startswith("Да") and "Подтверждённых" not in r.answer, r.answer)
 
 
 # Проверки страниц Streamlit (чат и архив, на заглушке streamlit) лежат в eval/test_design.py

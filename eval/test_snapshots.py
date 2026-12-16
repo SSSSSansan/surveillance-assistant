@@ -697,8 +697,8 @@ r = rn_.run_agent("Какого цвета куртка у человека 7?",
 check("агент: вопрос вне базы отвечает код, модель не вызывается", r.answer.startswith("Ответить нельзя") and sc.n == 0 and r.prompt_mode == "code", (r.answer, sc.n))
 sc = _Script([_tc("search_by_clothing", {"t_from": 90, "t_to": 90}), {"role": "assistant", "content": "Нет"}])
 r = rn_.run_agent("Был ли оставленный предмет до 90-й секунды?", sc, demo)
-check("событийный вопрос + функция срезов: шаблонного «Да» по срезам нет, ответ модели не заменяется",
-      not r.answer.startswith("Да. Найдено на срезах") and r.answer == "Нет", (r.answer, r.error))
+check("событийный вопрос + функция срезов с ошибкой: шаблонного «Да» по срезам нет, «Нет» модели без данных не показан",
+      not r.answer.startswith("Да. Найдено на срезах") and r.answer.startswith("Не удалось получить данные"), (r.answer, r.error))
 check("fallback по срезам не работает для вопроса про события",
       rn_.fallback_answer([rn_.ToolStep("search_by_clothing", {}, {"ok": True, "found": True, "matches": [{"t": 60}], "count": 1})],
                           "Был ли оставленный предмет до 90-й секунды?") is None)

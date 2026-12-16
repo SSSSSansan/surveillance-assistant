@@ -852,6 +852,58 @@ def _empty_hint(msg):
     return hint
 
 
+_CANDIDATE_FILTERS = ("video_id", "camera_id", "zone_id", "track_id", "t_from", "t_to")
+
+
+def unconfirmed_answer(steps, question, conn=None):
+    """Все поиски событий успешны и нашли 0, но есть кандидаты, которых VLM ещё не проверил.
+
+    Тогда «нет, не было» неверно: отвечает код, «подтверждённых не найдено, есть N непроверенных кандидатов».
+    Для взятия/оставления к типам добавляется pickup_or_put_candidate (так CV помечает такие моменты)."""
+    ev = [s for s in steps if s.name in ("count_events", "query_events")]
+    if not ev or len(ev) != len(steps):
+        return None
+    if not all(isinstance(s.result, dict) and s.result.get("ok") and s.result.get("count") == 0 for s in ev):
+        return None
+    from agent import tools as _tools
+    total, seen = 0, set()
+    for s in ev:
+        args = s.arguments if isinstance(s.arguments, dict) else {}
+        types = args.get("event_type")
+        types = [types] if isinstance(types, str) else list(types or [None])
+        if any(t in ("pick_up", "put_down") for t in types):
+            types.append("pickup_or_put_candidate")
+        flt = {k: args[k] for k in _CANDIDATE_FILTERS if args.get(k) is not None}
+        for t in dict.fromkeys(types):
+            key = (t, json.dumps(flt, sort_keys=True, default=str))
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                r = _tools.debug_count_events(view="unconfirmed", event_type=t, conn=conn, **flt)
+            except Exception:  # noqa: BLE001 — подсказка необязательна, без неё остаётся ответ модели
+                return None
+            if isinstance(r, dict) and r.get("ok"):
+                total += int(r.get("count") or 0)
+    if not total:
+        return None
+    if _CYR.search(question):
+        return (f"Подтверждённых событий не найдено. Есть кандидатов: {total} (похоже на такие моменты), "
+                "но VLM их ещё не проверил, поэтому ответить «да» или «нет» нельзя.")
+    return (f"No confirmed events found. There are {total} candidate(s) that VLM has not checked yet, "
+            "so the answer is neither yes nor no.")
+
+
+def failed_tools_answer(steps):
+    """Все вызовы функций вернули ошибку: в данных опоры нет, и текст модели («Да, были…») не показываем."""
+    if not steps or any(isinstance(s.result, dict) and s.result.get("ok") for s in steps):
+        return None
+    err = next((s.result.get("error") for s in reversed(steps)
+                if isinstance(s.result, dict) and s.result.get("error")), None)
+    return ("Не удалось получить данные из архива" + (f": {err}" if err else "") +
+            ". Ответ без данных не даю, переформулируйте вопрос.")
+
+
 def _final_pass(client, messages, steps, question):
     """One more model call WITHOUT tools: it cannot call functions again and has to write the answer."""
     nudge = {"role": "user", "content": "Use the tool results above and give the final answer now. Do not call any tools."}
@@ -920,7 +972,10 @@ def run_agent(
                     again.seconds = round(time.time() - t0, 3)
                     return again
 
-                if answer:
+                failed = failed_tools_answer(res.steps) or unconfirmed_answer(res.steps, question, conn)
+                if failed:
+                    res.answer = failed
+                elif answer:
                     answer = guard_language(answer, client, messages, res.steps, question)
                     res.answer = fix_clothing_answer(answer, res.steps, question)
                 else:
@@ -1004,18 +1059,20 @@ def run_agent(
                     ),
                 })
 
-            short = shortcut_answer(res.steps, question)
+            short = unconfirmed_answer(res.steps, question, conn) or shortcut_answer(res.steps, question)
             if short:
                 res.answer = short   # yes/no about clothing: the function result already contains the answer
                 return res
 
             if repeated:
                 # the model repeats the same call instead of answering: finish from the function result
-                res.answer = fallback_answer(res.steps, question) or _final_pass(client, messages, res.steps, question)
+                res.answer = (failed_tools_answer(res.steps) or unconfirmed_answer(res.steps, question, conn) or fallback_answer(res.steps, question)
+                              or _final_pass(client, messages, res.steps, question))
                 if res.answer:
                     return res
 
-        res.answer = fallback_answer(res.steps, question) or _final_pass(client, messages, res.steps, question)
+        res.answer = (failed_tools_answer(res.steps) or unconfirmed_answer(res.steps, question, conn) or fallback_answer(res.steps, question)
+                      or _final_pass(client, messages, res.steps, question))
         if not res.answer:
             res.error = f"модель не дала ответа за {max_steps} шагов"
         return res
