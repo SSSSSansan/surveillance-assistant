@@ -445,6 +445,24 @@ def _clothing_answer(result, question):
     """Yes/no answer for a single search_by_clothing call, built from the function result (not by the model)."""
     ru = bool(_CYR.search(question))
     note = _method_note(result, ru)
+    vnote = result.get("video_id_note") or ""
+    if not result.get("found") and _snap.NO_SNAPSHOTS_NOTE in vnote and not result.get("snapshots_checked"):
+        return ("Недостаточно данных: для этого видео нет описаний одежды в выбранном источнике, ответить «да» или "
+                "«нет» нельзя." if ru else
+                "Not enough data: this video has no clothing descriptions in the selected source, so I cannot say "
+                "yes or no.") + note
+    body = _clothing_answer_body(result, ru, note)
+    used = re.search(r"video_id '([^']*)' not found; used the (?:only video in the archive|default video from config): "
+                     r"(\S+)", vnote)
+    if used and used.group(1) in question:
+        # пользователь сам назвал видео, а ответ по другому: говорим прямо, иначе ответ выглядит как ответ по его видео.
+        # Если видео выдумала модель (в вопросе его нет), подмена — обычная поправка и в ответе не нужна.
+        return (f"Спрошенного видео нет в архиве срезов, ответ по видео {used.group(2)}. " if ru else
+                f"The requested video is not in the snapshot archive; answering for video {used.group(2)}. ") + body
+    return body
+
+
+def _clothing_answer_body(result, ru, note):
     if result.get("found"):
         times = ", ".join(_snap_label(m, ru) for m in result.get("matches", []))
         return (f"Да. Найдено на срезах: {times}." if ru else f"Yes. Found in snapshots at: {times}.") + note
