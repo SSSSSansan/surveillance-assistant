@@ -41,7 +41,7 @@ psql -U postgres -d surveillance_demo -q -f kbtu_local/demo_dump_16dec.sql
 psql -U postgres -d surveillance_demo -c "select dataset, method, count(*) from person_predictions group by 1,2 order by 1,2" -c "select video_id, count(*) from events group by 1" -c "select video_id, count(*) from snapshots group by 1"
 ```
 
-Ожидается: предсказания `cls:*` — по 303 строки на метод для MEVA и по 129 для КБТУ; события — 169 (MEVA) и 171
+Ожидается: предсказания `cls:*` и `vlm:qwen3.5-9b-e` — по 303 строки на метод для MEVA и по 129 для КБТУ; события — 169 (MEVA) и 171
 (`D01_20261119140519_s0_e600`); срезы — 11 (MEVA), 17 и 26 (два видео КБТУ).
 
 ## 3. Модель для чата
