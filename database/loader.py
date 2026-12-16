@@ -30,6 +30,10 @@ from agent import tools
 from database.snapshots_loader import load_snapshots_file
 
 VLM_STATUSES = ("not_checked", "confirmed", "rejected")
+# 'A'/'B' — старые варианты промпта (vlm/describe_clip.py); local-qwen3.5-9b — локальный Ollama (T68,
+# vlm/confirm_events_ollama.py). ВНИМАНИЕ: в БД на vlm_results.prompt_variant есть CHECK IN ('A','B')
+# (database/schema.sql) — эта проверка Python-кода его не меняет, миграцию делать отдельно.
+PROMPT_VARIANTS = ("A", "B", "local-qwen3.5-9b")
 
 
 # ---------- чтение и проверка файла ----------
@@ -149,14 +153,14 @@ def _event(ev, i, kind, errors, notes):
     out["vlm_description"] = d
 
     pv = ev.get("prompt_variant")
-    if isinstance(pv, str):
+    if isinstance(pv, str) and pv.strip().upper() in ("A", "B"):
         pv = pv.strip().upper()
     if pv is None and cv:
         out["prompt_variant"] = None
-    elif pv in ("A", "B"):
+    elif pv in PROMPT_VARIANTS:
         out["prompt_variant"] = pv
     else:
-        bad(f"prompt_variant: нужно 'A' или 'B', получено {ev.get('prompt_variant')!r}")
+        bad(f"prompt_variant: допустимо {', '.join(PROMPT_VARIANTS)}, получено {ev.get('prompt_variant')!r}")
 
     errors.extend(local)
     return None if local else out
@@ -362,7 +366,7 @@ def main(argv=None):
     c.add_argument("files", nargs="+")
     v = sub.add_parser("vlm", help="VLM-файл (vlm_results)")
     v.add_argument("files", nargs="+")
-    v.add_argument("--variant", choices=["A", "B"], help="ожидаемый вариант подсказки в файле")
+    v.add_argument("--variant", choices=list(PROMPT_VARIANTS), help="ожидаемый вариант подсказки в файле")
     sn = sub.add_parser("snapshots", help="snapshots.json (срезы, этап 2)")
     sn.add_argument("files", nargs="+")
     e = sub.add_parser("embed", help="посчитать эмбеддинги описаний")
