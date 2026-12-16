@@ -64,9 +64,39 @@ flowchart LR
 
 ## 5. Quick start
 
-All commands run from the repository root. There is no pinned requirements file for the app yet (TODO).
-The packages used below are `streamlit`, `pillow`, `scikit-learn` and `pytest`; `psycopg2-binary` is needed only
-for PostgreSQL. CV code needs `cv/requirements.txt`.
+All commands run from the repository root.
+
+### Install from scratch
+
+Python 3.12 (checked with 3.12.1 on Windows). The app (agent, database loaders, Streamlit UI, tests) needs only
+`requirements.txt`; the heavier sets are separate:
+
+| File | For |
+|---|---|
+| `requirements.txt` | agent, loaders, UI, `eval.run_tests` (pinned versions) |
+| `requirements-search.txt` | optional: BGE-M3 embeddings for `search_descriptions` and `database.loader embed` (pulls torch) |
+| `cv/requirements.txt` | YOLO11s, ByteTrack, zones, events and clips |
+| `ml/requirements.txt` | training and running the clothing classifiers |
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt      # Windows: .venv\Scripts\python -m pip ...
+.venv/bin/python -m eval.run_tests                       # all checks, no database or LLM needed
+```
+
+Settings are environment variables; `.env.example` lists the ones the demo uses (database, LLM, clothing source,
+classifier threshold). Copy the values into your terminal; a real `.env` with a password is ignored by git.
+
+What is **not** in the repository, so a run from scratch uses only the parts below:
+
+- **Data.** MEVA videos and frames are downloaded separately (section 7). KBTU recordings, frames, crops and
+  predictions are kept only locally (`kbtu_*/` in `.gitignore`) and are not published.
+- **Classifier weights.** `models/**/model.pt` is ignored by git. `models/*/record.json` (metrics, recipe, data
+  split) is in the repository. The weights are not published yet and are available from the team on request.
+  Without them the agent still answers from predictions already loaded into the database.
+- **Licence.** No licence file yet: the rights of the team and the university and the licences of the
+  dependencies, model weights and datasets (MEVA is research-only) are still being checked. Until then the
+  project is not called fully open source.
 
 ### Demo mode (no database)
 
@@ -86,6 +116,15 @@ The agent uses any OpenAI-compatible endpoint. The default (`agent/config.py`) i
 export LLM_BASE_URL=http://localhost:11434/v1
 export LLM_MODEL=qwen2.5:7b
 export LLM_API_KEY=EMPTY
+```
+
+The agent's system prompt is long; with Ollama's default context the tool calls can break. A 32k-context
+variant of the same model is used for the demo:
+
+```bash
+printf 'FROM qwen2.5:7b\nPARAMETER num_ctx 32768\n' > Modelfile
+ollama create qwen2.5-7b-32k -f Modelfile
+export LLM_MODEL=qwen2.5-7b-32k
 ```
 
 The endpoint and model can also be changed in "Connection settings" on the page. Optional variables are
@@ -118,6 +157,10 @@ py -m database.gold_loader import-people eval/gold_real/gold_people_<name>.csv
 Also verified on PostgreSQL 16 (05.12.2026): loading events, VLM results and snapshots from `database/seed_*.json`
 (`loader.py`, `snapshots_loader.py`), the agent tools `count_events` and `list_zones_cameras`, and the Streamlit
 app in PostgreSQL mode (pages open without errors).
+
+Verified on PostgreSQL 16 on real MEVA data (14.12.2026, clean database `surveillance_demo`): `init_db`, loading
+`cv/events.json`, `vlm/events_with_vlm.json`, `vlm/snapshots_vlm.json`, embeddings, `models/*/record.json`, the
+three gold people CSV files and classifier predictions (`stage4_loader predictions add`, MEVA and KBTU).
 
 Not verified on PostgreSQL yet: the other agent tools and running the agent end to end with an LLM.
 
