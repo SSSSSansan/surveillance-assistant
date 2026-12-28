@@ -44,7 +44,7 @@ flowchart LR
   non-VLM clothing methods.
 - **Aigerim**: database, agent and front end. Schemas and loaders, agent tools, the Streamlit pages and the
   comparison of local LLMs for the agent.
-- **Scientific advisor**: TODO (name). <!-- TODO(check): advisor name is not known to the team lead; fill in -->
+- **Scientific advisor**: Aidyn Abirov. 
 
 ## 4. Repository layout
 
@@ -250,7 +250,8 @@ is in progress. Nothing new is integrated before the demo.
 ## 8. Evaluation protocol and final numbers (stage 6)
 
 Full text: `docs/final_protocol.md`. Final table with confidence intervals and the check against earlier tables:
-`results/final_table.md` (made by `python -m eval.final_table`, from existing predictions only).
+`results/final_table.md` (made by `python -m eval.final_table`, from existing predictions only). Track-level voting
+on dense MEVA crops (addendum T80b): `results/track_vote.md` (made by `python -m eval.track_vote_dense`).
 
 **Split** (`docs/stage4/split.json`, split by date, checked by `python -m cv.check_split`): 17 train videos, 10 val
 videos, 2 test videos MEVA (2018-03-07 and 2018-03-15, 303 people). No video, date or crop is shared between parts.
@@ -263,19 +264,27 @@ videos, 2 test videos MEVA (2018-03-07 and 2018-03-15, 303 people). No video, da
   to the VLM (Qwen3.5-9B, prompt E); the rest stay with the classifier. The 20 % was not tuned.
 
 MEVA test, accuracy with 95 % Wilson interval (colour n = 295, type n = 286; ties between labelers are skipped):
-<!-- TODO(check): the numbers below are copied from results/final_table.md; rerun python -m eval.final_table and compare if the table changes -->
 
 | Method | Colour | Type |
 |---|---|---|
 | SigLIP separate | 70.5 % [65.1; 75.4] | 54.5 % [48.8; 60.2] |
 | SigLIP multi-head | 68.1 % [62.6; 73.2] | 55.2 % [49.5; 60.9] |
+| ResNet18 improved | 62.7 % [57.1; 68.0] | 50.0 % [44.2; 55.8] |
 | Qwen3.5-9B, all crops (prompt E) | 85.1 % [80.6; 88.7] | 58.0 % [52.3; 63.6] |
 | Cascade 20 %: SigLIP separate + Qwen3.5-9B | 78.3 % [73.3; 82.6] | 57.7 % [51.9; 63.3] |
 | Cascade 20 %: SigLIP multi-head + Qwen3.5-9B | 76.6 % [71.5; 81.1] | 58.0 % [52.3; 63.6] |
+| Cascade 20 %: ResNet18 improved + Qwen3.5-9B | 69.8 % [64.4; 74.8] | 60.1 % [54.4; 65.6] |
 
-ResNet18 improved: only the old-gold accuracy is available (63.4 % colour, 50.7 % type, n = 287 and 280, from
-`models/vanilla_*_improved/record.json`). Its weights are not available locally, so there are no MEVA predictions with
-confidence and no cascade for it. <!-- TODO(check): get model.pt of vanilla_*_improved from Aray, then run ml.predict and python -m eval.final_table -->
+ResNet18 improved: predictions on all 303 MEVA test crops came from Aray (`results/cls-improved_meva.jsonl`), so the
+row and its cascade are now computed the same way as the other methods. The method field inside that file reads
+`cls:vanilla`, not `improved`; which recipe it actually is was only confirmed indirectly, by per-crop latency (see
+`results/final_table.md` for the numbers). The weights are available locally too (`models/vanilla_*_improved/`), but
+were not needed since Aray's predictions already exist.
+
+Track-level voting on dense MEVA crops (addendum T80b, read-only numbers from existing predictions, no new
+inference as part of this README update): voting is a negative or null result — within the bootstrap confidence
+interval by track for SigLIP, and worse than the single-crop baseline for Qwen with the K = 3 budget. See
+`results/track_vote.md`.
 
 **Limits.** Val has pseudo-labels only, so it shows agreement with the VLMs, not accuracy. The test is two videos
 and 303 people, so the intervals are wide and differences of a few points between methods are not proven. Recipes
