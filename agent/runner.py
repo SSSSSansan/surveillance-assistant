@@ -433,8 +433,15 @@ def _snap_label(m, ru):
 
 
 def _method_note(result, ru):
-    """Какой метод дал ответ. Только для ответов классификатора; ответы VLM остаются как раньше."""
+    """Какой метод дал ответ. Без режима Quick/Deep ответы VLM остаются как раньше, без пометки."""
     m = result.get("method")
+    if result.get("answer_mode_note"):
+        name = "Deep" if result.get("answer_mode") == "deep" else "Quick"
+        return (f" Для режима {name} нет ответов по этому видео, использованы описания VLM из базы." if ru else
+                f" No {name} results for this video, so stored VLM descriptions were used.")
+    if isinstance(m, str) and m.startswith("vlm:"):
+        name = m.split(":", 1)[1]
+        return f" Метод: VLM ({name})." if ru else f" Method: VLM ({name})."
     if not (isinstance(m, str) and m.startswith("classifier:")):
         return ""
     name = m.split(":", 1)[1]

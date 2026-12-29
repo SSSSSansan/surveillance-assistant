@@ -111,6 +111,7 @@ with panel:
     clear_col.button("Clear chat", key="clear_chat", on_click=_clear)
     for col, text in zip(st.columns(len(SUGGESTIONS)), SUGGESTIONS):
         col.button(text, key=f"chip_{text}", on_click=_ask, args=(text,))
+    mode = ui_theme.render_mode(st)
     messages = _container("chat_messages")   # messages are drawn here, even when the question is handled later in the script
     input_slot = st.container()
 
@@ -143,6 +144,7 @@ if question:
             st.markdown(question)
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
-                result = run_agent(question, client, conn=conn, embedder=config.embedder_from_env())
+                with config.use_answer_mode(mode):
+                    result = run_agent(question, client, conn=conn, embedder=config.embedder_from_env())
             history.append({"role": "assistant", "content": result.answer, "result": result})
             render_result(len(history) - 1, result)

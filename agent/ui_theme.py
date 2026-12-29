@@ -18,7 +18,7 @@ PG = "PostgreSQL (DATABASE_URL)"
 
 # (key, label, page path relative to agent/app.py)
 NAV = [("archive", "Archive", "pages/1_Archive.py"),
-       ("report", "Report", "pages/2_Report.py"),
+       ("report", "Report", "pages/2_Report.py"), ("timeline", "Timeline", "pages/5_Timeline.py"),
        ("labeling", "Labeling", "pages/3_Labeling.py"),
        ("methods", "Methods", "pages/4_Methods.py"),
        ("assistant", "Assistant", "app.py")]
@@ -216,6 +216,25 @@ def render_settings(st):
         st.session_state["_db_mode"] = db_mode
         clips_root = st.text_input("Folder with clips and frames", value=str(config.clips_root()), key="cfg_clips")
     return Settings(base_url=base_url, model=model, db_mode=db_mode, clips_root=clips_root)
+
+
+MODE_LABELS = {config.QUICK: "Quick", config.DEEP: "Deep"}
+MODE_HELP = ("Quick: SigLIP classifier, says «not sure» when its confidence is low. "
+             "Deep: Qwen3.5-9B vision-language model. Both read results computed in advance. "
+             "The mode only affects questions about clothing.")
+
+
+def render_mode(st):
+    """Quick / Deep switch of the chat. The choice is kept when switching pages, like the database choice."""
+    modes = list(MODE_LABELS)
+    kept = st.session_state.get("_answer_mode")
+    if kept not in modes:
+        kept = config.default_answer_mode()
+    mode = st.radio("Clothing answers", modes, index=modes.index(kept), format_func=MODE_LABELS.get,
+                    horizontal=True, help=MODE_HELP, key="answer_mode")
+    mode = mode if mode in modes else kept
+    st.session_state["_answer_mode"] = mode
+    return mode
 
 
 def setup_page(st, title, active):

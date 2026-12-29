@@ -173,7 +173,12 @@ tool calls and three repeats of key questions: `eval/t47_questions.csv`. Re-impo
 boxes and miss people in the background; CV adds extra enter/exit events; the classifier often answers
 "not sure" because of `CLS_MIN_CONF=0.5`.
 
-Not verified on PostgreSQL yet: `get_track_timeline`, `get_event_details`, `search_descriptions`.
+Verified on PostgreSQL 16.4 (29.12.2026, `py -m eval.check_tools_pg --semantic`, read only, MEVA and KBTU videos):
+`get_track_timeline`, `get_event_details`, `search_descriptions` (keyword and semantic search with BGE-M3; search was
+checked on MEVA only, because the KBTU events have no VLM descriptions).
+
+Clothing answers in the chat have two modes: Quick (SigLIP, `CLS_METHOD`) and Deep (Qwen3.5-9B, `DEEP_METHOD`). Both read
+predictions already stored in `person_predictions`; neither runs a model, and Deep is not the 20 % cascade.
 
 ### Tests
 

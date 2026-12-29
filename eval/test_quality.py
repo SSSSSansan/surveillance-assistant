@@ -168,7 +168,7 @@ if (ROOT / "server_runs2").exists() and any((ROOT / "eval/gold_real").glob("gold
     check("Methods: в репозитории есть данные -> таблица одежды заполнена", "hist__crop" in md_all or "R1_A" in md_all)
     st = run_methods(1)
     check("Methods: выбрано одно видео -> тоже без ошибок", not st.error.called)
-check("меню: пункт Methods между Labeling и Assistant", [k for k, _, _ in ui_theme.NAV] == ["archive", "report", "labeling", "methods", "assistant"])
+check("меню: пункт Methods между Labeling и Assistant", [k for k, _, _ in ui_theme.NAV] == ["archive", "report", "timeline", "labeling", "methods", "assistant"])
 
 print(f"\nИТОГО провалов: {FAILS}")
 sys.exit(1 if FAILS else 0)

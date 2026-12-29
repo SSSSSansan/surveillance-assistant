@@ -166,5 +166,39 @@ check("видео названо в вопросе и подменено: об �
       a.startswith("Спрошенного видео нет в архиве срезов, ответ по видео tv."), a)
 check("видео выдумала модель (в вопросе его нет): ответ без пометки", not runner._clothing_answer(r, Q).startswith("Спрошенного"))
 
+print("== режимы Quick / Deep (T87) ==")
+from agent import config, ui_theme  # noqa: E402
+D = "vlm:qwen3.5-9b-e"
+c = new_db(ONLY_LOW)
+ok, msg = s4.save_prediction(c, V, "sn_2", 0, D, color="red", type_="hoodie", prompt_variant="E")
+assert ok, msg
+ARGS = dict(color="red", clothing_type="hoodie", conn=c)
+with config.use_answer_mode("quick"):
+    r = st_.search_by_clothing(**ARGS)
+check("Quick: классификатор, «не уверен»", r["method"] == "classifier:" + M and r["sure"] is False, r)
+with config.use_answer_mode("deep"):
+    r = st_.search_by_clothing(**ARGS)
+a = runner._clothing_answer(r, Q)
+check("Deep: ответы Qwen из person_predictions, уверенное «да», метод назван",
+      r["method"] == D and [m["t"] for m in r["matches"]] == [60.0] and a.startswith("Да") and "VLM (qwen3.5-9b-e)" in a, (r, a))
+check("Deep: источник человека vlm, не classifier", r["matches"][0]["people"][0]["source"] == "vlm")
+with mock.patch.dict(os.environ, {"CLOTHING_SOURCE": "vlm"}), config.use_answer_mode("quick"):
+    check("режим из интерфейса главнее CLOTHING_SOURCE", st_.search_by_clothing(**ARGS)["method"] == "classifier:" + M)
+check("после вопроса режим сброшен", config.answer_mode() is None and "answer_mode" not in st_.search_by_clothing(**ARGS))
+c = new_db(MIXED)
+for md_, name in (("quick", "Quick"), ("deep", "Deep")):
+    with mock.patch.dict(os.environ, {"CLS_METHOD": "cls:none"}), config.use_answer_mode(md_):
+        r = st_.search_by_clothing(color="red", conn=c)
+    a = runner._clothing_answer(r, Q)
+    check(f"{name}: ответов метода нет, берём описания из базы и говорим об этом", r["method"] == "vlm" and f"режима {name} нет" in a, (r, a))
+with config.use_answer_mode("deep"):
+    check("нет таблицы person_predictions: Deep не падает", st_.search_by_clothing(color="red", conn=new_db([], stage4=False))["ok"])
+with mock.patch.dict(os.environ, {"CLOTHING_SOURCE": "vlm"}):
+    check("CLOTHING_SOURCE=vlm: переключатель начинает с Deep", config.default_answer_mode() == "deep")
+with mock.patch.dict(os.environ, {"CLOTHING_SOURCE": "auto"}):
+    check("auto: переключатель начинает с Quick", config.default_answer_mode() == "quick")
+fake = SimpleNamespace(session_state={"_answer_mode": "deep"}, radio=lambda label, opts, index, **kw: opts[index])
+check("выбор сохраняется при переходе между страницами", ui_theme.render_mode(fake) == "deep")
+
 print(f"\nИТОГО провалов: {FAILS}")
 sys.exit(1 if FAILS else 0)
