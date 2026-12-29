@@ -15,6 +15,8 @@ TYPE_LABELS = {"enter": "Entered", "exit": "Exited", "approach_zone": "Approache
 CV, CONFIRMED, UNVERIFIED, REJECTED = "Detected by CV", "Confirmed by VLM", "Not verified", "Rejected by VLM"
 STATUSES = [CV, CONFIRMED, UNVERIFIED, REJECTED]
 DEFAULT_STATUSES = [CV, CONFIRMED, UNVERIFIED]
+# «Подошёл к зоне» и подобные идут десятками и забивают ленту: сразу показываем остальное, их добавляет фильтр
+ZONE_LABELS = [TYPE_LABELS[k] for k in ("approach_zone", "leave_zone", "dwell_in_zone")]
 STATUS_CLASS = {CV: "cv", CONFIRMED: "ok", UNVERIFIED: "un", REJECTED: "no"}
 
 
@@ -45,6 +47,11 @@ def load_events(conn, video_id):
         ev["label"] = TYPE_LABELS.get(ev["event_type"], ev["event_type"])
         out.append(ev)
     return out
+
+
+def default_labels(labels):
+    """Типы, выбранные при открытии: всё, кроме перемещений по зонам. Других событий нет: пусто, то есть все."""
+    return [x for x in labels if x not in ZONE_LABELS]
 
 
 def filter_events(events, types=(), statuses=(), zone=None, track=None, t_range=None):
@@ -99,7 +106,7 @@ def lane_svg(events, selected=None, width=1000):
         return '<div class="muted">no events</div>'
     order = [v for v in TYPE_LABELS.values()]
     labels = sorted({e["label"] for e in events}, key=lambda x: (order.index(x) if x in order else 99, x))
-    left, right, step, bottom = 170, 20, 30, 26
+    left, right, step, bottom = 210, 20, 38, 28
     t0 = min(float(e["t_start"]) for e in events)
     t1 = max(float(e["t_end"]) for e in events)
     w, height = width - left - right, step * len(labels) + bottom
@@ -110,8 +117,10 @@ def lane_svg(events, selected=None, width=1000):
     parts = []
     for i, name in enumerate(labels):
         y = step * i + step / 2
+        count = sum(e["label"] == name for e in events)
         parts.append(f'<line x1="{left}" x2="{left + w}" y1="{y}" y2="{y}" class="tl-g"/>'
-                     f'<text x="{left - 12}" y="{y + 4}" class="tl-ax" text-anchor="end">{html.escape(str(name))}</text>')
+                     f'<text x="{left - 12}" y="{y + 4}" class="tl-nm" text-anchor="end">{html.escape(str(name))}'
+                     f'<tspan class="tl-ct" dx="8">{count}</tspan></text>')
     for e in events:
         y = step * labels.index(e["label"]) + step / 2
         a, b = x(e["t_start"]), x(e["t_end"])
@@ -137,6 +146,8 @@ def legend_html(events):
 TIMELINE_CSS = """
 <style>
 .tl{width:100%;height:auto}.tl-g{stroke:var(--border);stroke-width:1}.tl-ax{fill:var(--muted);font-size:12px}
+.tl-nm{fill:var(--text);font-size:13px}.tl-ct{fill:var(--muted)}
+.tl rect{cursor:default}.tl rect:hover{opacity:1}
 .tl-cv{fill:var(--primary);opacity:.6}.tl-ok{fill:#2f9e62}.tl-un{fill:var(--card);stroke:#c47a12;stroke-width:2;stroke-dasharray:4 2}
 .tl-no{fill:#9aa4b2;opacity:.6}.tl .tl-sel{stroke:var(--text);stroke-width:3;stroke-dasharray:none;opacity:1}
 .tl-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px;font-size:13px;color:var(--muted)}

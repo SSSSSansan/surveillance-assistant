@@ -590,7 +590,7 @@ def _people_word(n):
 def _filters_text(args):
     if not isinstance(args, dict):
         return ""
-    parts = [f"{k}={args[k]}" for k in ("event_type", "zone_id", "track_id", "camera_id", "video_id")
+    parts = [f"{k}={args[k]}" for k in ("event_type", "zone_id", "track_id", "camera_id")
              if args.get(k) not in (None, "")]
     if args.get("t_from") is not None or args.get("t_to") is not None:
         parts.append(f"t={args.get('t_from', 0)}–{args.get('t_to', '…')}")
@@ -767,6 +767,13 @@ def known_video_ids(conn):
         return None
 
 
+def pinned_video(question, video_id, conn=None):
+    """Видео, которым ограничен вопрос: названное в самом вопросе, иначе выбранное в интерфейсе (или None)."""
+    if not video_id:
+        return None
+    return next((v for v in sorted(known_video_ids(conn) or ()) if v in question), video_id)
+
+
 _RE_BEFORE_N = re.compile(r"(?:\bдо|\bранее|\bраньше|\bbefore|\bby|\bearlier than)\s+(?:the\s+)?(\d+(?:[.,]\d+)?)", re.IGNORECASE)
 _RE_AFTER_N = re.compile(r"(?:\bпосле|\bпозже|\bafter|\blater than)\s+(?:the\s+)?(\d+(?:[.,]\d+)?)", re.IGNORECASE)
 
@@ -933,8 +940,12 @@ def run_agent(
     max_steps=5,
     system_prompt=SYSTEM_PROMPT,
     _compact=True,
+    video_id=None,
 ):
-    """Run the agent and return its answer, tool steps, or error."""
+    """Run the agent and return its answer, tool steps, or error.
+
+    video_id: the video chosen in the interface. Every function call is limited to it, whatever the model passes;
+    a video named in the question itself wins."""
 
     t0 = time.time()
 
@@ -961,6 +972,7 @@ def run_agent(
     if compact and route_tools:
         tools = [t for t in tools if t["function"]["name"] in route_tools]
     seen_calls = set()
+    pinned = pinned_video(question, video_id, conn)
 
     try:
         for _ in range(max_steps):
@@ -975,7 +987,7 @@ def run_agent(
                     # вопрос похож на срезы, но модель не вызвала функций: повторяем полным промптом. На пути событий текстовый ответ
                     # без функций законен («ответить нельзя», приветствие), его не повторяем
                     again = run_agent(question, client, conn=conn, embedder=embedder, max_steps=max_steps,
-                                      _compact=False)
+                                      _compact=False, video_id=video_id)
                     again.seconds = round(time.time() - t0, 3)
                     return again
 
@@ -1014,6 +1026,8 @@ def run_agent(
                 if arg_err:
                     result = {"ok": False, "error": arg_err}
                 else:
+                    if pinned and "video_id" in tool_schemas.ALLOWED_ARGS.get(name, ()):
+                        args = dict(args or {}, video_id=pinned)
                     # A video ID does not imply a camera ID. Remove a guessed camera
                     # filter unless that exact camera identifier appears in the question.
                     if isinstance(args, dict) and args.get("video_id") and args.get("camera_id"):

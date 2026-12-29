@@ -197,8 +197,34 @@ with mock.patch.dict(os.environ, {"CLOTHING_SOURCE": "vlm"}):
     check("CLOTHING_SOURCE=vlm: переключатель начинает с Deep", config.default_answer_mode() == "deep")
 with mock.patch.dict(os.environ, {"CLOTHING_SOURCE": "auto"}):
     check("auto: переключатель начинает с Quick", config.default_answer_mode() == "quick")
-fake = SimpleNamespace(session_state={"_answer_mode": "deep"}, radio=lambda label, opts, index, **kw: opts[index])
+fake = SimpleNamespace(session_state={"_answer_mode": "deep"})
+fake.segmented_control = lambda label, opts, key, **kw: fake.session_state[key]
 check("выбор сохраняется при переходе между страницами", ui_theme.render_mode(fake) == "deep")
+fake.session_state["answer_mode"] = None      # нажали на уже выбранную половину: Streamlit снимает выбор
+check("повторный клик не сбрасывает режим", ui_theme.render_mode(fake) == "deep" and fake.session_state["answer_mode"] == "deep")
+
+print("== видео, выбранное в чате ==")
+c = new_db(MIXED)
+
+
+class Asks:
+    """Модель называет выдуманное видео или не называет никакого."""
+    def __init__(self, args): self.args = args
+    def chat(self, messages, tools=None):
+        import json
+        return {"role": "assistant", "content": None, "tool_calls": [{"id": "c", "type": "function", "function": {
+            "name": "search_by_clothing", "arguments": json.dumps(dict(self.args, color="red"))}}]}
+
+
+for args in ({}, {"video_id": "video_001"}):
+    r = runner.run_agent("Был ли кто-то в красном?", Asks(args), conn=c, video_id=V)
+    check(f"функция ограничена выбранным видео, модель передала {args}", r.steps and r.steps[0].arguments.get("video_id") == V, r)
+r = runner.run_agent("Был ли кто-то в красном?", Asks({}), conn=c)
+check("видео не выбрано: аргументы как раньше", r.steps and "video_id" not in r.steps[0].arguments, r)
+from agent.demo_db import make_demo_db  # noqa: E402
+V, c = "test_video_01", make_demo_db()
+check("видео из вопроса главнее выбранного", runner.pinned_video(f"Кто был на {V}?", "другое", c) == V
+      and runner.pinned_video("Кто был?", "другое", c) == "другое" and runner.pinned_video(f"Кто был на {V}?", None, c) is None)
 
 print(f"\nИТОГО провалов: {FAILS}")
 sys.exit(1 if FAILS else 0)

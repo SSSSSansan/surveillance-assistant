@@ -31,7 +31,7 @@ flowchart LR
     M --> DB
     S --> DB
     DB --> A[Agent with tool calling<br/>agent/runner.py]
-    A --> UI[Streamlit: chat, Archive, Report, Labeling<br/>agent/app.py, agent/pages/]
+    A --> UI[Streamlit: chat, Timeline, Archive, Report, Methods<br/>agent/app.py, agent/pages/]
     C --> B[Benchmark vs gold labels<br/>eval/]
     M --> B
 ```
@@ -50,7 +50,7 @@ flowchart LR
 
 | Folder | What is inside |
 |---|---|
-| `agent/` | Streamlit app (`app.py`), pages (`pages/1_Archive.py`, `2_Report.py`, `3_Labeling.py`), agent loop (`runner.py`), LLM client (`llm.py`), tools (`tools.py`, `snapshot_tools.py`, `tool_schemas.py`), demo SQLite database (`demo_db.py`) |
+| `agent/` | Streamlit app (`app.py`), pages (`pages/`: Archive, Report, Methods, Timeline; Labeling is not in the menu, open `/Labeling`), logo (`brand.py`), agent loop (`runner.py`), LLM client (`llm.py`), tools (`tools.py`, `snapshot_tools.py`, `tool_schemas.py`), demo SQLite database (`demo_db.py`) |
 | `database/` | SQL schemas (`schema.sql`, `schema_snapshots.sql`, `schema_gold.sql`), loaders (`loader.py`, `snapshots_loader.py`, `gold_loader.py`), seed and demo data |
 | `cv/` | MEVA download, tracking, zones, events, snapshots (`sample_snapshots.py`), person crops (`crop_people.py`), color histogram method (`color_hist.py`), track voting (`track_vote.py`) |
 | `vlm/` | VLM prompts (`prompts.py`), describers (`describers/`: VLM API, SigLIP, PAR), server-side runner (`run_predictions.py`), vLLM server scripts (`server/`) |
@@ -107,7 +107,7 @@ What is **not** in the repository, so a run from scratch uses only the parts bel
 .venv/bin/python -m streamlit run agent/app.py
 ```
 
-Open "Connection settings" on the page and choose **Demo (SQLite, test data)**. The demo database is built in
+Press **Go to chat**, open **Settings** in the sidebar and choose **Demo data**. The demo database is built in
 memory from `database/schema.sql`, `database/seed.sql` and `database/seed_snapshots.json`. If PostgreSQL is
 selected and `DATABASE_URL` is not set, the agent tools fail.
 
@@ -130,7 +130,7 @@ ollama create qwen2.5-7b-32k -f Modelfile
 export LLM_MODEL=qwen2.5-7b-32k
 ```
 
-The endpoint and model can also be changed in "Connection settings" on the page. Optional variables are
+The endpoint and model can also be changed in **Settings** in the sidebar. Optional variables are
 `LLM_MAX_TOKENS`, `LLM_TIMEOUT`, `DEFAULT_VIDEO_ID`, `CLIPS_ROOT` and `UI_THEME`. All of them are listed in
 `configs/agent.example.env`.
 

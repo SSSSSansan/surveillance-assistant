@@ -124,6 +124,7 @@ def fake_st():
         st.cols_made.extend(out)
         return out
     st.columns.side_effect = cols
+    st.tabs.side_effect = cols
     return st
 
 st = fake_st()
@@ -162,13 +163,20 @@ def run_methods(pick_index=0):
 
 st = run_methods()
 md_all = " ".join(str(x.args[0]) for m in [st] + st.cols_made for x in m.markdown.call_args_list if x.args)
-check("Methods: открывается без ошибок, плашка Methods в шапке", not st.error.called and 'nav-pill">Methods' in md_all, st.error.call_args_list)
+check("Methods: открывается без ошибок", not st.error.called and 'page-title">Methods' in md_all, st.error.call_args_list)
+fr = qh.final_rows(ROOT)
+check("итоговая таблица: 7 методов MEVA, цифры Quick и Deep из файла", len(fr) == 7 and
+      {r["mode"]: r["color"][0] for r in fr if r["mode"]} == {"Quick": 70.5, "Deep": 85.1} and "КБТУ" not in str(fr), fr)
+check("итоговая таблица: русских слов в интерфейсе нет", not any("а" <= ch <= "я" for ch in qh.final_bars_html(fr, "color").lower()))
+check("итоговая таблица: файла нет -> пусто", qh.final_rows(tmp) == [])
+check("имена методов читаемые, незнакомое имя не меняется", qh.nice_method("qwen3.5-4b-awq_R1_A") == "Qwen3.5-4B · prompt A"
+      and qh.nice_method("hist__crop__C") == "Color histogram · variant C" and qh.nice_method("m1_R1_A") == "m1_R1_A")
 check("Methods: есть таблицы методов", md_all.count("qtable") >= 1)
 if (ROOT / "server_runs2").exists() and any((ROOT / "eval/gold_real").glob("gold_people_*.csv")):
-    check("Methods: в репозитории есть данные -> таблица одежды заполнена", "hist__crop" in md_all or "R1_A" in md_all)
+    check("Methods: в репозитории есть данные -> таблица одежды заполнена", "Color histogram" in md_all or "prompt A" in md_all)
     st = run_methods(1)
     check("Methods: выбрано одно видео -> тоже без ошибок", not st.error.called)
-check("меню: пункт Methods между Labeling и Assistant", [k for k, _, _ in ui_theme.NAV] == ["archive", "report", "timeline", "labeling", "methods", "assistant"])
+check("меню: Methods последним, Labeling убран", [x[0] for x in ui_theme.NAV] == ["assistant", "timeline", "archive", "report", "methods"])
 
 print(f"\nИТОГО провалов: {FAILS}")
 sys.exit(1 if FAILS else 0)

@@ -29,7 +29,7 @@ def render_quality(st, root=qh.ROOT, video_id=None):
     chat = qh.chat_method(root)
     mine = next((r for r in rows if qh.is_chat(r, chat)), None)
     if mine:
-        st.caption(f"Method used in the chat: {mine['method']} (inferred from vlm/snapshots_vlm.json and the default "
+        st.caption(f"Method that described the snapshots: {mine['method']} (inferred from vlm/snapshots_vlm.json and the default "
                    "prompt variant, not stored in the database).")
         tiles = [("Color accuracy", f"{mine['accuracy']:.1%}", f"±{mine['ci']:.1%} (95%), n={mine['n']}"),
                  ("Macro-F1", f"{mine['macro_f1']:.3f}", "mean F1 over the colors present in gold"),
@@ -46,7 +46,7 @@ def render_quality(st, root=qh.ROOT, video_id=None):
             st.caption("Number of crops per height group: " + ", ".join(
                 f"{b} px: {mine['h_' + b][1]}" for b, _, _ in qh.sm.BUCKETS if mine.get("h_" + b)))
     else:
-        st.caption("The chat's current method is not among the benchmark runs, so only the full comparison below is shown.")
+        st.caption("The method that described the snapshots is not among the benchmark runs, so only the full comparison below is shown.")
     st.caption(f"Gold: {info['usable']} usable crops of {info['objects']} (labelers disagree on color for "
                f"{info['conflicts']}; those are not scored; {info['excluded_fewshot']} few-shot crops are excluded). "
                "Low agreement between people is the ceiling of accuracy for any model.")
@@ -60,6 +60,41 @@ def render_quality(st, root=qh.ROOT, video_id=None):
         st.caption(f"{cinfo['frames']} labeled frames. With fewer than three labelers the 'lower median' rule biases "
                    "the human count down. The YOLO baseline is not in this table (frames_index.json is not in the repo).")
     return rows, info, counts
+
+
+BRIEF = ("accuracy", "macro_f1", "type_accuracy", "sec")
+
+
+def render_final(st, root=qh.ROOT):
+    """Methods, first tab: results/final_table.md as bars, color and type accuracy side by side."""
+    st.markdown(rh.REPORT_CSS + qh.QUALITY_CSS, unsafe_allow_html=True)
+    rows = qh.final_rows(root)
+    if not rows:
+        st.caption("No data: results/final_table.md is not found.")
+        return rows
+    for col, key, name in zip(st.columns(2), ("color", "type"), ("Clothing color", "Clothing type")):
+        col.markdown(f'<div class="rpanel"><div class="rtitle">{name}, accuracy</div>{qh.final_bars_html(rows, key)}</div>',
+                     unsafe_allow_html=True)
+    st.caption(f"MEVA test, 2 videos, {rows[0]['n_color']} people with a gold color and {rows[0]['n_type']} with a gold type. "
+               "The thin line is the 95% interval: differences of a few points are not proven. "
+               "Quick and Deep mark the methods behind the switch in the chat. Cascade: the 20% least certain people go to "
+               "the vision-language model. Source: results/final_table.md.")
+    return rows
+
+
+def render_benchmark(st, root=qh.ROOT, video_id=None):
+    """Methods, second tab: the earlier comparison of prompts and models. Short by default, everything by a toggle."""
+    st.markdown(rh.REPORT_CSS + qh.QUALITY_CSS, unsafe_allow_html=True)
+    rows, _ = qh.clothing_rows(root, video_id)
+    if not rows:
+        st.caption("No data: no method results match the gold labels yet.")
+        return rows
+    full = st.toggle(f"All {len(rows)} runs and all metrics", key="bench_full")
+    cols = qh.CLOTHING_COLS if full else [c for c in qh.CLOTHING_COLS if c[0] in BRIEF]
+    st.markdown(f'<div class="rpanel" style="overflow-x:auto">{qh.table_html(rows if full else rows[:8], cols)}</div>',
+                unsafe_allow_html=True)
+    st.caption(qh.NO_WINNER_NOTE)
+    return rows
 
 
 def render_comparison(st, root=qh.ROOT, video_id=None, title=True):
@@ -116,7 +151,8 @@ def render_models(st, models):
                    "Register one with: py -m database.stage4_loader models add models.json")
         return []
     rows = models_table(models)
-    st.dataframe(rows, hide_index=True, width="stretch")
+    st.dataframe(rows, hide_index=True, width="stretch",
+                 column_order=["Model", "Color acc", "Color F1", "Type acc", "Type F1", "Gender acc", "Test n", "Trained at"])
     st.caption("Train clips are checked against the gold videos when a model is registered: a model trained on a "
-               "gold video is rejected as a leak. Metrics are as reported by the person who registered the model.")
+               "gold video is rejected as a leak. The other columns can be switched on in the table menu. Metrics are as reported by the person who registered the model.")
     return rows

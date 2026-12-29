@@ -40,6 +40,70 @@ def people_html(people):
     return "".join(chip_html(p) for p in people) or '<span class="muted">no people described</span>'
 
 
+def grouped_people_html(people):
+    """Плашки без повторов, частые первыми: «3 × black jacket»."""
+    groups = {}
+    for p in people:
+        groups.setdefault(person_label(p), []).append(p)
+    out = []
+    for label, same in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        n = f"{len(same)} × " if len(same) > 1 else ""
+        out.append(f'<span class="chip"><span class="dot" style="background:{color_hex(same[0].get("clothing_color"))}">'
+                   f'</span>{n}{html.escape(label)}</span>')
+    return "".join(out)
+
+
+def people_bars_svg(snapshots, width=1000, height=210):
+    """Столбики «сколько людей на срезе» по времени. Подписан только максимум, остальное во всплывающей подсказке."""
+    snaps = sorted(snapshots, key=lambda s: s["t"])
+    if not snaps:
+        return '<div class="muted">no snapshots</div>'
+    left, top, bottom = 30, 22, 26
+    peak = max(s["people_count"] for s in snaps)
+    unit = max(1, -(-peak // 4))                       # сетка целыми числами, не больше четырёх делений
+    y_max = unit * max(1, -(-peak // unit))
+    plot, slot = height - top - bottom, (width - left) / len(snaps)
+    bar, every = min(26.0, slot * .6), -(-len(snaps) // 14)
+    y = lambda v: top + plot * (1 - v / y_max)
+    out = []
+    for v in range(0, y_max + 1, unit):
+        out.append(f'<line x1="{left}" x2="{width}" y1="{y(v):.1f}" y2="{y(v):.1f}" class="pb-g"/>'
+                   f'<text x="{left - 9}" y="{y(v) + 4:.1f}" text-anchor="end">{v}</text>')
+    for i, s in enumerate(snaps):
+        n, cx = s["people_count"], left + slot * (i + .5)
+        h, r = plot * n / y_max, 4
+        tip = f'{fmt_clock(s["t"])}, people: {n}'
+        shape = (f'<path class="pb-b" d="M{cx - bar / 2:.1f} {y(0):.1f}v{-(h - r):.1f}q0 {-r} {r} {-r}h{bar - 2 * r:.1f}'
+                 f'q{r} 0 {r} {r}v{h - r:.1f}z"/>' if h > r and bar > 2 * r else "")
+        out.append(f'<g class="pb"><title>{tip}</title><rect x="{left + slot * i:.1f}" y="{top}" width="{slot:.1f}" '
+                   f'height="{plot}" fill="transparent"/>{shape}</g>')
+        if n == peak and n:
+            out.append(f'<text x="{cx:.1f}" y="{y(n) - 7:.1f}" text-anchor="middle" class="pb-v">{n}</text>')
+        if i % every == 0:
+            out.append(f'<text x="{cx:.1f}" y="{height - 6}" text-anchor="middle">{fmt_clock(s["t"])}</text>')
+    return (f'<svg viewBox="0 0 {width} {height}" class="pbars" role="img" '
+            f'aria-label="People per snapshot, {len(snaps)} snapshots">{"".join(out)}</svg>')
+
+
+ARCHIVE_CSS = """<style>
+.pbars{width:100%;height:auto;display:block}.pbars text{fill:var(--muted);font-size:12.5px}
+.pbars .pb-v{fill:var(--text);font-weight:600}.pb-g{stroke:var(--border);stroke-width:1}
+.pb-b{fill:var(--primary)}.pb:hover .pb-b{fill:var(--accent)}
+.apanel{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:18px 20px;margin-bottom:.6rem}
+.astats{display:flex;flex-wrap:wrap;gap:8px 40px;margin-bottom:12px}.astats div{color:var(--muted);font-size:.88rem}
+.astats b{display:block;color:var(--text);font-size:1.5rem;font-weight:600;letter-spacing:-.02em;line-height:1.25}
+</style>"""
+
+
+def stats_html(summary):
+    """Панель статистики видео: четыре числа и столбики по срезам."""
+    items = [("snapshots", summary["snapshots_count"]), ("people at most", summary["max_people"]),
+             ("busiest moment", ", ".join(fmt_clock(t) for t in summary["max_people_t"][:3])),
+             ("people on average", f'{summary["avg_people"]:.1f}')]
+    cells = "".join(f"<div><b>{html.escape(str(v))}</b>{k}</div>" for k, v in items)
+    return f'<div class="apanel"><div class="astats">{cells}</div>{people_bars_svg(summary["snapshots"])}</div>'
+
+
 def filter_options(snapshots):
     """Какие цвета и типы одежды есть в архиве (без 'unknown'), для фильтров."""
     colors, types = set(), set()
@@ -163,7 +227,9 @@ def card_html(s, thumb_uri=None, matched=False, missing_text="frame not found"):
             f'<span class="badge">people: {int(s.get("people_count", 0))}</span>')
     if matched:
         head += '<span class="badge hit">match</span>'
-    chips = people_html(s["people"]) if s.get("people") else ""
+    people, text = s.get("people"), html.escape(snapshot_text(s))
+    # 15 описаний подряд читать невозможно: на виду плашки, описания раскрываются по клику
+    body = (f'<div>{grouped_people_html(people)}</div><details><summary>Descriptions</summary>'
+            f'<div class="card-text">{text}</div></details>' if people else f'<div class="card-text">{text}</div>')
     return (f'<div class="card{" hit" if matched else ""}"><div class="card-img">{img}</div><div class="card-body">'
-            f'<div class="card-head">{head}</div><div class="card-text">{html.escape(snapshot_text(s))}</div>'
-            f'<div>{chips}</div></div></div>')
+            f'<div class="card-head">{head}</div>{body}</div></div>')

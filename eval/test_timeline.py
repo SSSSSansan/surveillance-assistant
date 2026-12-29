@@ -92,9 +92,11 @@ def md(at):
 
 at = page()
 check("страница открывается без ошибок", not at.exception and not at.error, [e.value for e in at.exception])
-check("лента и подсказка на месте", '<svg viewBox' in md(at) and any("Select a row" in c.value for c in at.caption))
-check("без выбора нет блока события", "Selected event" not in md(at))
-default = th.filter_events(events, statuses=th.DEFAULT_STATUSES)
+check("лента и подсказка на месте", '<svg viewBox' in md(at) and any("Tick a row" in c.value for c in at.caption))
+default = th.filter_events(events, th.default_labels({e["label"] for e in events}), th.DEFAULT_STATUSES)
+check("перемещения по зонам сразу не показаны, и об этом сказано", 0 < len(default) < n
+      and any("Not shown" in c.value and f"{len(default)} of {n}" in c.value for c in at.caption), [c.value for c in at.caption])
+check("без выбора справа первое событие", any(f"ID: {default[0]['event_id']}" in t.value for t in at.text))
 i = next(k for k, e in enumerate(default) if e["status"] == th.UNVERIFIED)
 at = page(i)
 check("непроверенное событие: предупреждение", not at.exception and any("has not confirmed" in w.value for w in at.warning),

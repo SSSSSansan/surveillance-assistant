@@ -293,11 +293,12 @@ def events_timeline_svg(ev, width=760):
 REPORT_CSS = """
 <style>
 .rhead{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px 18px;background:var(--card);
- border:1px solid var(--border);border-radius:16px;padding:16px 20px;box-shadow:0 8px 24px var(--shadow)}
+ border:1px solid var(--border);border-radius:20px;padding:16px 20px}
 .rh-cell{display:flex;flex-direction:column;min-width:0}.rh-k{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .rh-v{font-size:15px;font-weight:600;color:var(--text);overflow-wrap:anywhere}.rh-note{margin-top:8px}
-.rpanel{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:14px 18px;box-shadow:0 8px 24px var(--shadow)}
-.rtitle{font-weight:700;color:var(--text);margin:18px 0 8px}
+.rpanel{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:16px 20px;margin-bottom:.5rem}
+.rpanel .rtitle:first-child{margin-top:0}
+.rtitle{font-weight:600;font-size:1.05rem;color:var(--text);margin:14px 0 6px}
 .rchart{width:100%;height:auto}.rchart .g{stroke:var(--border);stroke-width:1}.rchart .ax{fill:var(--muted);font-size:11px}
 .rchart .line{fill:none;stroke:var(--primary);stroke-width:2.5;stroke-linejoin:round}.rchart .area{fill:var(--soft)}
 .rchart .gold{fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:6 4}.rchart .dot{fill:var(--primary)}
