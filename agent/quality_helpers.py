@@ -180,6 +180,61 @@ def count_rows(root=ROOT, video_id=None):
     return rows, {"frames": len(truth), "two_labelers_only": sum(1 for v in nlab.values() if v < 3)}
 
 
+# ---------- итоговая таблица (results/final_table.md) ----------
+_FINAL_NUM = re.compile(r"([\d.]+) % \[([\d.]+); ([\d.]+)\]")
+QUICK_NAME, DEEP_NAME = "SigLIP separate", "Qwen3.5-9B"       # методы режимов Quick и Deep по умолчанию (agent/config.py)
+
+
+def final_rows(root=ROOT):
+    """Строки раздела «MEVA test» итоговой таблицы: точность по цвету и типу с интервалами, проценты. Нет файла: []."""
+    path = Path(root) / "results" / "final_table.md"
+    if not path.exists():
+        return []
+    part = path.read_text(encoding="utf-8").partition("## MEVA test")[2].partition("\n## ")[0]
+    out = []
+    for line in part.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        color, typ = (_FINAL_NUM.fullmatch(cells[i]) if len(cells) >= 5 else None for i in (1, 3))
+        if not color or not typ:
+            continue
+        name = cells[0].replace("каскад 20 %: ", "Cascade 20%: ")
+        if name.startswith(DEEP_NAME):
+            name = DEEP_NAME
+        out.append({"method": name, "color": tuple(map(float, color.groups())), "n_color": int(cells[2]),
+                    "type": tuple(map(float, typ.groups())), "n_type": int(cells[4]),
+                    "mode": {QUICK_NAME: "Quick", DEEP_NAME: "Deep"}.get(name)})
+    return sorted(out, key=lambda r: -r["color"][0])
+
+
+def final_bars_html(rows, key):
+    """Горизонтальные полосы 0–100 % с интервалом. Методы, которые работают в чате, выделены цветом и подписаны."""
+    out = []
+    for r in rows:
+        v, lo, hi = r[key]
+        tag = f' <span class="chatmark">{r["mode"]}</span>' if r["mode"] else ""
+        out.append(f'<div class="fb{" on" if r["mode"] else ""}" title="{html.escape(r["method"])}: {v:g}% '
+                   f'(95% interval {lo:g}–{hi:g}%), n={r["n_" + key]}"><span class="fb-n">{html.escape(r["method"])}{tag}</span>'
+                   f'<span class="fb-t"><i style="width:{v:g}%"></i><s style="left:{lo:g}%;width:{hi - lo:g}%"></s></span>'
+                   f'<b>{v:.1f}%</b></div>')
+    return "".join(out)
+
+
+_FAMILY = {"qwen3.5-4b-awq": "Qwen3.5-4B", "qwen3-vl-8b-awq": "Qwen3-VL-8B", "qwen3-vl-4b-awq": "Qwen3-VL-4B",
+           "gemma3-4b-w4a16": "Gemma 3 4B", "siglip": "SigLIP without training", "hist": "Color histogram"}
+
+
+def nice_method(name):
+    """qwen3.5-4b-awq_R1_A -> «Qwen3.5-4B · prompt A», ..._R2 -> «Qwen3-VL-8B · mode R2». Незнакомое имя без изменений."""
+    for raw, nice in _FAMILY.items():
+        if name.startswith(raw + "_"):
+            tail = [x for x in name[len(raw):].split("_") if x and x not in ("R1", "crop")]
+            if not tail:
+                return nice
+            word = "mode" if tail[0].startswith("R") else "prompt" if raw not in ("siglip", "hist") else "variant"
+            return f"{nice} · {word} {' '.join(tail)}"
+    return name
+
+
 # ---------- отображение ----------
 CLOTHING_COLS = [  # (key, header, kind, fmt)  kind: max / min / target / None
     ("accuracy", "Color acc.", "max", "{:.3f}"), ("ci", "±95%", None, "{:.3f}"), ("macro_f1", "Macro-F1", "max", "{:.3f}"),
@@ -228,17 +283,23 @@ def table_html(rows, cols, chat=None, chat_pred=None):
             good = key in best and isinstance(v, (int, float)) and v == v and \
                 (abs(v) if kinds[key] == "abs" else v) == best[key]
             tds.append(f'<td class="{"best" if good else ""}">{html.escape(_cell(r, key, fmt))}</td>')
-        mark = ' <span class="chatmark">chat</span>' if chat_pred and chat_pred(r) else ""
-        body.append(f'<tr><td class="mname">{html.escape(r["method"])}{mark}</td>{"".join(tds)}</tr>')
+        mark = ' <span class="chatmark">snapshots</span>' if chat_pred and chat_pred(r) else ""
+        body.append(f'<tr><td class="mname">{html.escape(nice_method(r["method"]))}{mark}</td>{"".join(tds)}</tr>')
     return (f'<table class="qtable"><thead><tr><th>Method</th>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>')
 
 
 QUALITY_CSS = """<style>
-.qtable{border-collapse:collapse;width:100%;font-size:.82rem}
-.qtable th,.qtable td{padding:.3rem .5rem;border-bottom:1px solid rgba(128,128,128,.25);text-align:right}
+.qtable{border-collapse:collapse;width:100%;font-size:.88rem;font-variant-numeric:tabular-nums}
+.qtable th,.qtable td{padding:.5rem .7rem;border:0;border-bottom:1px solid var(--border);text-align:right}
+.qtable th{color:var(--muted);font-weight:500}
 .qtable th:first-child,.qtable td.mname{text-align:left}
 .qtable td.best{font-weight:700;color:#1b7f3b;background:rgba(27,127,59,.10)}
-.chatmark{background:#1f6feb;color:#fff;border-radius:4px;padding:0 .35rem;font-size:.7rem;margin-left:.3rem}
+.chatmark{background:var(--primary);color:#fff;border-radius:999px;padding:1px 9px;font-size:.72rem;font-weight:600;margin-left:.3rem}
+.fb{display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px 14px;padding:7px 0;font-size:.9rem}
+.fb-n{color:var(--muted)}.fb.on .fb-n{color:var(--text);font-weight:600}.fb b{text-align:right;font-weight:600}
+.fb-t{grid-column:1/-1;grid-row:2;position:relative;height:12px;border-radius:0 4px 4px 0;background:var(--soft)}
+.fb-t i{position:absolute;inset:0 auto 0 0;border-radius:0 4px 4px 0;background:#A9C6F5}.fb.on .fb-t i{background:var(--primary)}
+.fb-t s{position:absolute;top:5px;height:2px;background:var(--text);opacity:.55}
 @media (prefers-color-scheme: dark){.qtable td.best{color:#4cc27a;background:rgba(76,194,122,.12)}}
 </style>"""
 

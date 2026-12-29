@@ -287,6 +287,25 @@ def _use_classifier(conn, video_id, method):
     return bool(rows and rows[0][0])
 
 
+def _clothing_plan(conn, video_id):
+    """(метод из person_predictions или None = описания срезов в базе, пометка о замене).
+
+    Режим из интерфейса (quick/deep) главнее CLOTHING_SOURCE. Если ответов выбранного метода для видео нет,
+    берём описания срезов и говорим об этом: молчаливое «нет» по пустой выборке было бы неправдой."""
+    mode = config.answer_mode()
+    if mode is None:
+        method = config.classifier_method()
+        return (method if _use_classifier(conn, video_id, method) else None), None
+    method = config.deep_method() if mode == config.DEEP else config.classifier_method()
+    sql, params = "SELECT COUNT(*) FROM person_predictions WHERE method = %s AND mode = 'crop'", [method]
+    if video_id:
+        sql, params = sql + " AND video_id = %s", params + [video_id]
+    rows = _try_rows(conn, sql, params)
+    if rows and rows[0][0]:
+        return method, None
+    return None, f"no {method} predictions for this video; used the stored VLM snapshot descriptions"
+
+
 def _load_classifier(conn, method, video_id=None, t_from=None, t_to=None):
     """Срезы и люди по ответам классификатора (person_predictions) с уверенностью по полям. Время и кадр берутся
     из snapshots, если такой срез там есть; иначе t = None (тогда фильтр по времени такой срез не пропускает)."""
@@ -316,7 +335,7 @@ def _load_classifier(conn, method, video_id=None, t_from=None, t_to=None):
             out.append(index[(vid, sid)])
         index[(vid, sid)]["people"].append({"person_idx": idx, "clothing_color": color, "clothing_type": typ,
                                             "description": None, "conf_color": cc, "conf_type": ct,
-                                            "source": "classifier"})
+                                            "source": "vlm" if method.startswith("vlm:") else "classifier"})
     for s in out:
         if s["people_count"] is None:
             s["people_count"] = len(s["people"])
@@ -404,8 +423,8 @@ def search_by_clothing(color=None, clothing_type=None, video_id=None, t_from=Non
         video_id, err, vnote = _resolve_video(conn, video_id)
         if err:
             return {"ok": False, "error": err}
-    cls_method = config.classifier_method()
-    from_cls = _use_classifier(conn, video_id, cls_method)
+    cls_method, mode_note = _clothing_plan(conn, video_id)
+    from_cls = cls_method is not None
     min_conf = config.classifier_min_conf()
     snaps = _load_classifier(conn, cls_method, video_id, t_from, t_to) if from_cls else _load(conn, video_id, t_from, t_to)
     matches, maybe, uncertain, undescribed, people_matched, low_conf = [], [], 0, 0, 0, 0
@@ -449,11 +468,15 @@ def search_by_clothing(color=None, clothing_type=None, video_id=None, t_from=Non
            "uncertain_people": uncertain, "snapshots_not_described": undescribed,
            "query": {"color": want_color, "clothing_type": want_type}}
     if from_cls:
-        res.update({"method": "classifier:" + cls_method, "min_confidence": min_conf, "low_confidence_people": low_conf,
+        res.update({"method": cls_method if cls_method.startswith("vlm:") else "classifier:" + cls_method, "min_confidence": min_conf, "low_confidence_people": low_conf,
                     "maybe_matches": maybe[:MAX_MATCHES],
                     "sure": bool(matches) or not (uncertain or undescribed)})
     else:
         res["method"] = "vlm"
+    if config.answer_mode():
+        res["answer_mode"] = config.answer_mode()
+        if mode_note:
+            res["answer_mode_note"] = mode_note
     if vnote:
         res["video_id_note"] = vnote
     if not snaps and vnote and NO_SNAPSHOTS_NOTE in vnote:

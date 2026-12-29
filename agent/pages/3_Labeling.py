@@ -3,7 +3,7 @@ Stage 4: a dataset switch (meva / kbtu), a gender field, a mode that adds gender
 and a mode that resolves crops where the labelers did not reach a majority (T59, the only mode that shows other
 people's answers, on purpose).
 
-Run from the project root (the page appears in the top menu):
+Run from the project root (the page is not in the menu, open /Labeling):
     py -m streamlit run agent/app.py
 Needs the tables from database/schema_gold.sql with crops/frames loaded by database/gold_loader.py.
 Rules the page enforces:
@@ -35,11 +35,11 @@ GENDER_NOTE = ("Gender is the perceived outward appearance, used only for the at
                "Choose «unknown» when you cannot tell: back turned, small, partly hidden.")
 
 settings = ui_theme.setup_page(st, "Labeling", "labeling")
-st.markdown('<div class="page-title"><span class="ico">&#9998;</span>Labeling</div>', unsafe_allow_html=True)
+st.markdown('<div class="page-title">Labeling</div>', unsafe_allow_html=True)
 
 if settings.db_mode == ui_theme.DEMO:
     conn = ui_theme.demo_conn()
-    st.info("Demo database: no crops here. Choose PostgreSQL in «Connection settings» to label real data.")
+    st.info("Demo database: no crops here. Choose PostgreSQL in «Settings» to label real data.")
 else:
     from agent import tools
     conn = tools._connect()
@@ -107,7 +107,7 @@ if mode == MODES[0]:
             left.image(str(img), caption=f"{crop['crop_id']} · box height {crop['box_h']:.0f}px")
         else:
             left.error(f"No picture for {crop['crop_id']} in «{settings.clips_root}». "
-                       "Set «Folder with clips and frames» in Connection settings to the folder with the crops.")
+                       "Set «Folder with clips and frames» in Settings to the folder with the crops.")
         k = crop["crop_id"]
         with right:
             st.caption("Label the clothing of the UPPER body (the whole crop is shown for context).")
@@ -160,7 +160,7 @@ elif mode == MODES[1]:
             st.image(str(img), caption=f"{fr['snapshot_id']} · {fr['t']:.0f} s")
         else:
             st.error(f"No picture for {fr['snapshot_id']} in «{settings.clips_root}». "
-                     "Set «Folder with clips and frames» in Connection settings to the folder with the frames.")
+                     "Set «Folder with clips and frames» in Settings to the folder with the frames.")
         k = fr["snapshot_id"]
         n = st.number_input("People in the frame", min_value=0, max_value=200, value=0, step=1, key=f"n_{k}")
         b_save, b_undo = st.columns(2)

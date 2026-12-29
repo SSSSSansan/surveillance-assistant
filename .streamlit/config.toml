@@ -6,6 +6,11 @@ backgroundColor = "#F5F8FC"
 secondaryBackgroundColor = "#FFFFFF"
 primaryColor = "#3978E8"
 textColor = "#1E293B"
+borderColor = "#D3E0F8"
+showWidgetBorder = true
+baseRadius = "13px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
 
 [client]
 toolbarMode = "minimal"
+showSidebarNavigation = false

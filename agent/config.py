@@ -1,4 +1,6 @@
 """Настройки агента из переменных окружения (см. configs/agent.example.env)."""
+import contextlib
+import contextvars
 import os
 from pathlib import Path
 
@@ -40,6 +42,36 @@ def clothing_source():
     person_predictions, иначе VLM-описания срезов), classifier (только классификатор) или vlm (как раньше)."""
     v = os.environ.get("CLOTHING_SOURCE", "auto").strip().lower()
     return v if v in ("auto", "classifier", "vlm") else "auto"
+
+
+QUICK, DEEP = "quick", "deep"
+_ANSWER_MODE = contextvars.ContextVar("answer_mode", default=None)
+
+
+def answer_mode():
+    """Режим, выбранный в интерфейсе: quick, deep или None (тогда источник одежды задаёт CLOTHING_SOURCE)."""
+    return _ANSWER_MODE.get()
+
+
+@contextlib.contextmanager
+def use_answer_mode(mode):
+    """Режим на время одного вопроса. Не переменная окружения: она общая для всех открытых вкладок интерфейса."""
+    token = _ANSWER_MODE.set(mode if mode in (QUICK, DEEP) else None)
+    try:
+        yield
+    finally:
+        _ANSWER_MODE.reset(token)
+
+
+def default_answer_mode():
+    """С чего начинает переключатель: CLOTHING_SOURCE=vlm это Deep, остальное Quick."""
+    return DEEP if clothing_source() == "vlm" else QUICK
+
+
+def deep_method():
+    """Метод из person_predictions для режима Deep (env DEEP_METHOD). По умолчанию Qwen3.5-9B, вариант E: он же в
+    results/final_table.md. Это готовые ответы VLM по всем кропам, а не каскад."""
+    return os.environ.get("DEEP_METHOD", "").strip() or "vlm:qwen3.5-9b-e"
 
 
 def classifier_method():

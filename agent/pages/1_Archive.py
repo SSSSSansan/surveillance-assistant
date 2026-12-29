@@ -1,6 +1,6 @@
 """Streamlit page «Event Archive»: video snapshots every N seconds as a list of cards (frame, time, people, clothing).
 
-Run from the project root (the page appears in the top menu):
+Run from the project root (the page is in the sidebar):
     python -m streamlit run agent/app.py
 Layout and colours: agent/ui_theme.py. Filters: video, colour, clothing type, description search, sorting.
 """
@@ -14,8 +14,8 @@ if str(ROOT) not in sys.path:
 import streamlit as st  # noqa: E402
 
 from agent import snapshot_tools, ui_theme  # noqa: E402
-from agent.archive_helpers import (card_html, filter_options, fmt_clock, match_snapshots,  # noqa: E402
-                                   search_snapshots, sort_snapshots, thumb_data_uri)
+from agent.archive_helpers import (ARCHIVE_CSS, card_html, filter_options, match_snapshots,  # noqa: E402
+                                   search_snapshots, sort_snapshots, stats_html, thumb_data_uri)
 from agent.ui_helpers import safe_clip_path  # noqa: E402
 
 PAGE_SIZE = 20
@@ -26,7 +26,7 @@ settings = ui_theme.setup_page(st, "Event Archive", "archive")
 conn = ui_theme.demo_conn() if settings.db_mode == ui_theme.DEMO else None
 
 title_col, count_col = st.columns([4, 2])
-title_col.markdown('<div class="page-title"><span class="ico">&#8634;</span>Event Archive</div>', unsafe_allow_html=True)
+title_col.markdown('<div class="page-title">Event Archive</div>', unsafe_allow_html=True)
 count_slot = count_col.empty()
 
 try:
@@ -38,8 +38,8 @@ if not videos:
     st.info("The archive has no snapshots yet. Load snapshots.json: python -m database.snapshots_loader snapshots.json")
     st.stop()
 
-c_video, c_color, c_type, c_search, c_sort = st.columns([1.3, 1.2, 1.2, 3, 1.4])
-video_id = c_video.selectbox("Video", videos, label_visibility="collapsed")
+c_video, c_color, c_type, c_search, c_sort = st.columns([2.5, 1.2, 1.2, 2, 1.3])
+video_id = ui_theme.select_video(st, videos, "archive_video", c_video)
 summary = snapshot_tools.get_snapshot_summary(video_id=video_id, conn=conn)
 if not summary.get("ok"):
     st.error(summary.get("error", "error"))
@@ -60,18 +60,7 @@ if filtering:
 shown = sort_snapshots(search_snapshots(shown, query), newest_first=(order == NEWEST))
 count_slot.markdown(f'<div class="page-count">{len(shown)} of {len(snaps)} snapshots</div>', unsafe_allow_html=True)
 
-with st.expander("Video statistics"):
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Snapshots", summary["snapshots_count"])
-    m2.metric("Max people", summary["max_people"])
-    m3.metric("Peak time", ", ".join(fmt_clock(t) for t in summary["max_people_t"]))
-    m4.metric("Avg people", summary["avg_people"])
-    counts = [s["people_count"] for s in snaps]
-    try:
-        import pandas as pd
-        st.bar_chart(pd.DataFrame({"people": counts}, index=[fmt_clock(s["t"]) for s in snaps]))
-    except ImportError:
-        st.bar_chart(counts)
+st.markdown(ARCHIVE_CSS + stats_html(summary), unsafe_allow_html=True)
 
 if not shown:
     hint = ""
@@ -80,9 +69,10 @@ if not shown:
     st.info("Nothing found." + hint)
 
 limit = st.session_state.get("archive_limit", PAGE_SIZE)
-for s in shown[:limit]:
-    path = safe_clip_path(s.get("frame_path"), settings.clips_root)
-    st.markdown(card_html(s, thumb_data_uri(path), matched=s["matched"]), unsafe_allow_html=True)
+with st.container(key="archive_grid"):
+    for s in shown[:limit]:
+        path = safe_clip_path(s.get("frame_path"), settings.clips_root)
+        st.markdown(card_html(s, thumb_data_uri(path, 480), matched=s["matched"]), unsafe_allow_html=True)
 
 
 def _more():

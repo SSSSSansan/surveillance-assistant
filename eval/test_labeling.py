@@ -276,6 +276,6 @@ st = make_st(mode="Resolve disagreements")
 run(st, c7)
 check("разрешение: расхождений не осталось", st.success.called and not calls(st, "image"))
 
-check("меню содержит Labeling", ("labeling", "Labeling", "pages/3_Labeling.py") in ui_theme.NAV)
+check("Labeling нет в меню, сама страница остаётся", "labeling" not in [x[0] for x in ui_theme.NAV] and Path(PAGE).exists())
 print(f"\nИТОГО провалов: {FAILS}")
 sys.exit(1 if FAILS else 0)

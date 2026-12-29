@@ -46,10 +46,16 @@ for name, pal in ui_theme.PALETTES.items():
     check(f"CSS ({name}): подставлены все цвета палитры", all(v in css for v in pal.values()))
     check(f"CSS ({name}): нет незаполненных {{...}}", not re.search(r"\{[a-z_]+\}", css.replace("{{", "")))
 css = ui_theme.build_css()
-check("CSS: скрыта боковая панель и стандартное меню страниц", "stSidebarNav" in css and "display: none" in css)
-check("CSS: есть стили карточек, плашки навигации и чата", all(x in css for x in (".card", ".nav-pill", "stChatMessage", ".page-title", ".bot-head", ".orb")))
-check("палитра по умолчанию: цвета из референса (фон #F5F8FC, основной #3978E8, акцент #38BDF8)",
-      (lambda p: p["bg"] == "#F5F8FC" and p["primary"] == "#3978E8" and p["accent"] == "#38BDF8")(ui_theme.PALETTES["light"]))
+check("CSS: стандартное меню страниц скрыто, боковая панель нет", 'stSidebarNav"] {' in css and "display: none" in css)
+check("CSS: есть стили карточек, плашки навигации и чата", all(x in css for x in (".card", ".st-key-nav_on", "stChatMessage", ".page-title", ".st-key-composer", ".hello")))
+cfg_toml = (ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+check("цвета config.toml совпадают со светлой палитрой", all(ui_theme.PALETTES["light"][k] in cfg_toml for k in ("bg", "primary", "text")))
+import xml.dom.minidom  # noqa: E402
+from agent import brand  # noqa: E402
+check("логотип и картинка входа: правильный SVG", all(xml.dom.minidom.parseString(x) for x in (brand.logo_svg(), brand.aperture_svg())))
+check("названия видео читаемые", ui_theme.video_label("2018-03-15.15-00-00.15-05-00.school.G421.r13") == "MEVA · school G421 · 2018-03-15 15:00"
+      and ui_theme.video_label("D01_20261119140519_s0_e600") == "KBTU · D01 · 2026-11-19 14:05" and ui_theme.video_label("abc") == "abc")
+
 
 def make_st(**over):
     st = mock.MagicMock()
@@ -96,46 +102,43 @@ def all_markdown(st):
 
 
 st = make_st()
-ui_theme.render_header(st, "archive")
-md = all_markdown(st)
-check("хедер: название приложения", any(ui_theme.APP_NAME in t for t in md))
-check("хедер: текущая страница (Архив) это плашка, а не ссылка",
-      any('nav-pill">Archive' in t for t in md) and not any(c.args[0] == "pages/1_Archive.py" for m in st.mocks for c in m.page_link.call_args_list))
-check("хедер: на Ассистент есть ссылка", any(c.args[0] == "app.py" for m in st.mocks for c in m.page_link.call_args_list))
-st = make_st()
-ui_theme.render_header(st, "assistant")
-check("хедер: для страницы «Ассистент» плашка Ассистент и ссылка на Архив",
-      any('nav-pill">Assistant' in t for t in all_markdown(st))
-      and any(c.args[0] == "pages/1_Archive.py" for m in st.mocks for c in m.page_link.call_args_list))
-check("хедер: число колонок = название + страницы", st.columns.call_args.args[0] and len(st.columns.call_args.args[0]) == 1 + len(ui_theme.NAV))
-st = make_st()
 st.texts = {"cfg_base_url": "http://x/v1", "cfg_model": "m1", "cfg_clips": "/clips"}
 s = ui_theme.setup_page(st, "Event Archive", "archive")
 cfg = st.set_page_config.call_args
-check("setup_page: широкий макет, боковая панель свёрнута, заголовок вкладки",
-      cfg.kwargs["layout"] == "wide" and cfg.kwargs["initial_sidebar_state"] == "collapsed" and "Event Archive" in cfg.kwargs["page_title"], cfg)
+check("setup_page: широкий макет, боковая панель открыта, заголовок вкладки",
+      cfg.kwargs["layout"] == "wide" and cfg.kwargs["initial_sidebar_state"] == "expanded" and "Event Archive" in cfg.kwargs["page_title"], cfg)
 check("setup_page: стили подключены", any(t.lstrip().startswith("<style>") for t in all_markdown(st)))
+check("боковая панель: название, все страницы, текущая выделена", any(ui_theme.APP_NAME in t for t in all_markdown(st))
+      and [c.args[0] for c in st.page_link.call_args_list] == [x[2] for x in ui_theme.NAV]
+      and [c.kwargs.get("key") for c in st.container.call_args_list] == ["side_nav", "nav_assistant", "nav_timeline", "nav_on", "nav_report", "nav_methods"])
 check("setup_page: настройки возвращаются", (s.base_url, s.model, s.clips_root, s.db_mode) == ("http://x/v1", "m1", "/clips", ui_theme.DEMO), s)
-check("настройки имеют общие ключи виджетов (значения живут между страницами)",
-      {c.kwargs.get("key") for c in st.text_input.call_args_list} == {"cfg_base_url", "cfg_model", "cfg_clips"}
-      and st.selectbox.call_args.kwargs["key"] == "cfg_db")
 _old_url = os.environ.pop("DATABASE_URL", None)
 st = make_st()
 ui_theme.render_settings(st)
-check("база по умолчанию без DATABASE_URL: демо", st.selectbox.call_args.kwargs["index"] == 0)
+check("база по умолчанию без DATABASE_URL: демо", st.session_state["cfg_db"] == ui_theme.DEMO)
+st = make_st(); st.choices = {"cfg_db": ui_theme.PG}
+ui_theme.render_settings(st)
+check("PostgreSQL без DATABASE_URL: видно в панели", any("DATABASE_URL is not set" in t for t in all_markdown(st)))
 os.environ["DATABASE_URL"] = "postgresql://u@localhost/x"
 st = make_st()
 ui_theme.render_settings(st)
-check("база по умолчанию при DATABASE_URL: PostgreSQL", st.selectbox.call_args.kwargs["index"] == 1)
+check("база по умолчанию при DATABASE_URL: PostgreSQL", st.session_state["cfg_db"] == ui_theme.PG)
 st = make_st()
 st.session_state["_db_mode"] = ui_theme.DEMO
+st.session_state["_cfg_model"] = "my-model"
 ui_theme.render_settings(st)
-check("выбор базы сохраняется при переходе на другую страницу", st.selectbox.call_args.kwargs["index"] == 0
-      and st.session_state["_db_mode"] == ui_theme.DEMO)
+check("настройки сохраняются при переходе на другую страницу",
+      st.session_state["cfg_db"] == ui_theme.DEMO and st.session_state["cfg_model"] == "my-model")
 if _old_url is None:
     os.environ.pop("DATABASE_URL", None)
 else:
     os.environ["DATABASE_URL"] = _old_url
+st = make_st(); st.session_state["_video"] = "b"
+ui_theme.select_video(st, ["a", "b"], "k1")
+check("видео, выбранное на другой странице, открывается и здесь", st.session_state["k1"] == "b")
+st = make_st(); st.session_state["_video"] = ui_theme.ALL_VIDEOS
+ui_theme.select_video(st, ["a", "b"], "k1")
+check("«All videos» из чата на других страницах: первое видео", st.session_state["k1"] == "a")
 check("демо-база одна на процесс и содержит срезы", ui_theme.demo_conn() is ui_theme.demo_conn()
       and st_.get_snapshot_summary(conn=ui_theme.demo_conn())["snapshots_count"] == 10)
 from agent import config as cfg_
@@ -218,8 +221,8 @@ def run_archive(choices=None, texts=None, root=str(ROOT), session=None, conn=Non
         except Stop:
             stopped, g = True, {}
     st.cards = [t for t in all_markdown(st) if t.startswith('<div class="card')]
-    st.count_text = next((t for t in all_markdown(st) if "snapshots</div>" in t), "")
-    st.metrics = {c.args[0]: c.args[1] for m in st.mocks for c in m.metric.call_args_list}
+    st.count_text = next((t for t in all_markdown(st) if 'class="page-count"' in t), "")
+    st.stats = next((t for t in all_markdown(st) if "astats\"" in t), "")
     return st, stopped, g
 
 
@@ -234,9 +237,10 @@ check("архив: 10 карточек, без падений и ошибок", 
 check("архив: счётчик «10 из 10 срезов»", "10 of 10 snapshots" in st.count_text, st.count_text)
 check("архив: по умолчанию сначала новые (первая 4:30, последняя 0:00)", ">4:30<" in st.cards[0] and ">0:00<" in st.cards[-1])
 check("архив: заголовок «Архив событий»", any("Event Archive" in t and "page-title" in t for t in all_markdown(st)))
-check("архив: в хедере плашка «Архив»", any('nav-pill">Archive' in t for t in all_markdown(st)))
-check("архив: показатели, график", st.metrics == {"Snapshots": 10, "Max people": 4, "Peak time": "3:00", "Avg people": 1.6}
-      and st.bar_chart.called, st.metrics)
+check("архив: четыре показателя и столбик на каждый срез", all(x in st.stats for x in ("<b>10</b>snapshots", "<b>4</b>people at most",
+      "<b>3:00</b>busiest", "<b>1.6</b>people on average")) and st.stats.count('class="pb"') == 10, st.stats[:400])
+check("столбики: ноль людей и пустой список без ошибок", "<svg" in ah.people_bars_svg([{"t": 0, "people_count": 0}]) and "no snapshots" in ah.people_bars_svg([]))
+check("плашки одинаково одетых людей собраны", "2 × red coat" in ah.grouped_people_html([{"clothing_color": "red", "clothing_type": "coat"}] * 2))
 check("архив: кадры вставлены в карточки миниатюрами", all("<img src=\"data:image/jpeg" in c for c in st.cards))
 st, *_ = run_archive({"Sort": "Oldest first"})
 check("архив: сортировка «сначала старые»", ">0:00<" in st.cards[0] and ">4:30<" in st.cards[-1])
@@ -308,9 +312,10 @@ free = __import__("socket").socket(); free.bind(("127.0.0.1", 0)); free_port = f
 def run_chat(session, url, root, prompt=None, env=None):
     st = make_st()
     st.session_state = session
+    session.setdefault("started", True)      # стартовый экран проверяется отдельно
     st.texts = {"cfg_base_url": url, "cfg_model": "oracle", "cfg_clips": root}
     st.roles = []
-    st.chat_message.side_effect = lambda role: (st.roles.append(role), mock.MagicMock())[1]
+    st.chat_message.side_effect = lambda role, **kw: (st.roles.append(role), mock.MagicMock())[1]
     st.chat_input.return_value = prompt
     with mock.patch.dict(sys.modules, {"streamlit": st}), mock.patch.dict(os.environ, env or {}):
         os.environ.pop("DATABASE_URL", None)
@@ -345,25 +350,32 @@ with fake_llm.FakeOpenAIServer(fake_llm.OracleClient(ROWS)) as srv, tempfile.Tem
     check("чат: без вопроса модель не вызывается, история пуста", not srv.requests and sess["chat"] == [])
     check("чат: приветствие от ассистента и поле ввода", st.roles == ["assistant"] and st.chat_input.called
           and "Ask about" in st.chat_input.call_args.args[0])
-    check("чат: четыре подсказки-кнопки и «Clear chat»",
-          [b["label"] for b in st.buttons if b["key"].startswith("chip_")] == [
-              "How many times did someone enter?", "Was there a person in a red sweater?",
-              "How many people were there at 90 seconds?", "When was an item left behind?"] and btn(st, "clear_chat"))
-    check("чат: хедер с плашкой «Ассистент»", any('nav-pill">Assistant' in t for t in all_markdown(st)))
-    check("чат: заголовок, сообщения и поле ввода в одном блоке с рамкой (контейнер chat_panel), поле ввода не прибито к низу окна",
-          [c.kwargs.get("key") for c in st.container.call_args_list][:2] == ["chat_panel", "chat_messages"] and st.container.call_count >= 3)
-    check("чат: рядом с «Assistant» нет большой иконки", not any("orb big" in t for t in all_markdown(st)))
+    check("чат: быстрых вопросов нет, «New chat» есть", not any(str(b["key"]).startswith("chip_") for b in st.buttons) and btn(st, "new_chat"))
+    check("чат: сообщения и поле ввода с выбором видео и режима в своих блоках",
+          [c.kwargs.get("key") for c in st.container.call_args_list][-2:] == ["chat_messages", "composer"]
+          and "chat_video" in sess and "answer_mode" in sess, dict(sess))
+    first = SS(started=False)
+    st_in = make_st(); st_in.session_state = first; st_in.stop.side_effect = Stop
+    with mock.patch.dict(sys.modules, {"streamlit": st_in}):
+        try:
+            runpy.run_path(APP, run_name="__main__")
+        except Stop:
+            pass
+    check("вход: приветствие и кнопка, чата ещё нет", btn(st_in, "start_chat") and any("I'm Surveillance Assistant" in t for t in all_markdown(st_in))
+          and not st_in.chat_input.called)
+    btn(st_in, "start_chat")["on_click"]()
+    check("вход: «Go to chat» открывает чат", first["started"] is True)
     ui_text = [str(c.args[0]) for m in [st] + st.mocks for f in (m.markdown, m.caption, m.info, m.error, m.warning, m.chat_input, m.expander)
                for c in f.call_args_list if c.args] + [b["label"] for b in st.buttons]
     check("чат: весь видимый текст интерфейса на английском (нет кириллицы)", ui_text and not re.search(r"[а-яёА-ЯЁ]", " ".join(ui_text)),
           [t for t in ui_text if re.search(r"[а-яёА-ЯЁ]", t)])
 
-    sess_pg = SS()
+    sess_pg = SS(started=True)
     st_pg = make_st(); st_pg.session_state = sess_pg
     st_pg.texts = {"cfg_base_url": srv.url, "cfg_model": "oracle", "cfg_clips": d}
     st_pg.choices = {"cfg_db": ui_theme.PG}
     st_pg.roles = []
-    st_pg.chat_message.side_effect = lambda role: (st_pg.roles.append(role), mock.MagicMock())[1]
+    st_pg.chat_message.side_effect = lambda role, **kw: (st_pg.roles.append(role), mock.MagicMock())[1]
     st_pg.chat_input.return_value = "Сколько раз кто-то входил?"
     class _Stop(Exception): pass
     st_pg.stop.side_effect = _Stop
@@ -391,18 +403,10 @@ with fake_llm.FakeOpenAIServer(fake_llm.OracleClient(ROWS)) as srv, tempfile.Tem
           st.roles == ["assistant", "user", "assistant"] and len(srv.requests) == n_req
           and any(c.args and c.args[0] == "Найдено событий: 4 (event_type=enter)." for c in st.markdown.call_args_list))
 
-    sess2 = SS()
-    with fake_llm.FakeOpenAIServer(AnswerClient()) as srv3:
-        st = run_chat(sess2, srv3.url, d)
-        b = btn(st, "chip_How many times did someone enter?")
-        b["on_click"](*b["args"])
-        check("чат: нажатие подсказки откладывает вопрос", sess2["pending_q"] == "How many times did someone enter?")
-        st = run_chat(sess2, srv3.url, d)
-    check("чат: вопрос из подсказки обработан, очередь очищена",
-          [m["role"] for m in sess2["chat"]] == ["user", "assistant"] and sess2["chat"][1]["content"] == "4"
-          and sess2["chat"][0]["content"] == "How many times did someone enter?" and "pending_q" not in sess2)
-    btn(st, "clear_chat")["on_click"]()
-    check("чат: «Clear chat» очищает историю и открытые клипы", sess2["chat"] == [] and sess2["open_clips"] == [])
+    sess2 = SS(chat=[{"role": "user", "content": "x"}], open_clips=["k"])
+    b = btn(st, "new_chat")
+    ui_theme.new_chat(mock.Mock(session_state=sess2))
+    check("чат: «New chat» очищает историю и открытые клипы", b["on_click"] is ui_theme.new_chat and sess2["chat"] == [] and sess2["open_clips"] == [])
     st = run_chat(SS(), srv.url, d, prompt="   ")
     check("чат: пустой вопрос из пробелов ничего не запускает", not st.error.called and st.roles == ["assistant"])
 

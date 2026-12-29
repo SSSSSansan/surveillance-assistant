@@ -1,7 +1,7 @@
 """Streamlit page «Report» (T29, items 1-9): header, key figures, people over time, clothing distributions,
 snapshot table, export to Markdown/CSV.
 
-Run from the project root (the page appears in the top menu):
+Run from the project root (the page is in the sidebar):
     py -m streamlit run agent/app.py
 Calculations: agent/report_helpers.py. Data that does not exist yet (runs table, gold labels: T15/T21) is shown
 as «no data», never invented.
@@ -25,7 +25,7 @@ from agent.ui_helpers import safe_clip_path  # noqa: E402
 settings = ui_theme.setup_page(st, "Report", "report")
 conn = ui_theme.demo_conn() if settings.db_mode == ui_theme.DEMO else None
 st.markdown(rh.REPORT_CSS, unsafe_allow_html=True)
-st.markdown('<div class="page-title"><span class="ico">&#9776;</span>Report</div>', unsafe_allow_html=True)
+st.markdown('<div class="page-title">Report</div>', unsafe_allow_html=True)
 
 try:
     videos = snapshot_tools.list_snapshot_videos(conn)
@@ -37,7 +37,7 @@ if not videos:
     st.stop()
 
 f_video, f_range = st.columns([2, 3])
-video_id = f_video.selectbox("Video", videos)
+video_id = ui_theme.select_video(st, videos, "report_video", f_video)
 summary = snapshot_tools.get_snapshot_summary(video_id=video_id, conn=conn)
 if not summary.get("ok"):
     st.error(summary.get("error", "error"))
